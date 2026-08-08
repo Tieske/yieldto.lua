@@ -1,6 +1,6 @@
-project='[repo-name]'
-title='[module-name] docs'
-description='[short-description]'
+project='yieldto.lua'
+title='yieldto docs'
+description='a yieldto implementation to handle nested coroutines'
 
 format='markdown'
 use_markdown_titles = true
