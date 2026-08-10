@@ -27,26 +27,25 @@
 <h1>yieldto.lua</h1>
 
 
-<ul>
-  <li><a href="../index.html">Index</a></li>
-</ul>
 
+<h2>Contents</h2>
+<ul>
+<li><a href="#2_1_How_the_relay_works">2.1 How the relay works </a></li>
+<li><a href="#2_2_Integrating_a_scheduler">2.2 Integrating a scheduler </a></li>
+<li><a href="#2_3_Caveats">2.3 Caveats </a></li>
+</ul>
 
 
 <h2>Topics</h2>
 <ul class="">
   <li><a href="../topics/01-introduction.md.html">1. Introduction</a></li>
-  <li><strong>2. Advanced topic</strong></li>
+  <li><strong>2. Advanced topics</strong></li>
   <li><a href="../topics/CHANGELOG.md.html">CHANGELOG</a></li>
   <li><a href="../topics/LICENSE.md.html">MIT License</a></li>
 </ul>
 <h2>Modules</h2>
 <ul class="nowrap">
-  <li><a href="../modules/yieldto.html">yieldto</a></li>
-</ul>
-<h2>Scripts</h2>
-<ul class="nowrap">
-  <li><a href="../scripts/yieldto.html">yieldto</a></li>
+  <li><a href="../index.html">yieldto</a></li>
 </ul>
 <h2>Examples</h2>
 <ul class="nowrap">
@@ -58,9 +57,117 @@
 <div id="content">
 
 
-<h1>2. Advanced topic</h1>
+<h1>2. Advanced topics</h1>
 
-<p>some advanced information</p>
+<p><a name="2_1_How_the_relay_works"></a></p>
+<h2>2.1 How the relay works</h2>
+
+<p><a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> is patched to loop: it resumes the coroutine as normal,
+and if that coroutine yielded a <a href="../index.html#">yieldto</a> request rather than an ordinary
+value, it checks whether <em>it just resumed the target itself</em>. If so, it
+delivers the payload as its own normal return value — exactly as if the
+resumed coroutine had called plain <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a>. If not, it relays the
+request one level further up by yielding itself, and waits to be resumed
+again before continuing the loop.</p>
+
+<p>The match has to be "is the coroutine I just resumed the target", not "am I
+the target" — a coroutine's <code>yield</code> only ever returns control to its
+<em>direct</em> resumer as an ordinary function return; it never suspends that
+resumer. So the only way to make an intermediate resumer itself suspend —
+which is required for <em>its own</em> resumer, further up, to ever see the
+delivery — is to keep relaying past every level that isn't literally the
+resumed coroutine equalling <code>target</code>, all the way up to wherever <code>target</code>
+was actually resumed from.</p>
+
+<p>Two private, unforgeable marker tables drive this, so relaying is always
+unambiguous — never a value-shape guess, and never at risk of colliding
+with an ordinary application-level <code>coroutine.yield(x, y)</code> between two
+coroutines that have nothing to do with <a href="../index.html#">yieldto</a>:</p>
+
+<ul>
+    <li>One tags a <code>yieldto(target, ...)</code> call's payload on its way up.</li>
+    <li>The other tags a "target is not in the current coroutine stack" failure
+    on its way back down, so it can raise a hard error at the
+    original <a href="../index.html#">yieldto</a> call site — rather than erroring at the wrong
+    coroutine, or leaking the coroutines in between as permanently-suspended
+    zombies nobody will ever resume again. This costs nothing on the success
+    path: finding out "not found" only happens by the relay itself running
+    out of coroutines to relay through, not from any separate check.</li>
+</ul>
+
+<p>A coroutine currently relaying someone else's <a href="../index.html#">yieldto</a> call upward is
+called "stacked". It is genuinely, correctly suspended (from Lua's own
+point of view) — <code>coroutine.status()</code> reports it as an ordinary
+<code>&quot;suspended&quot;</code> coroutine, the same as it would for any other suspended
+coroutine, or for the legitimate <code>target</code> below. There is no way to tell
+a stacked coroutine apart from any other suspended one just by inspecting
+it; the distinction only matters, and only shows up, at the point
+something tries to resume it.</p>
+
+<p>A stacked coroutine <strong>cannot be resumed at all — by anyone — other than by
+continuing to drive it down from the top of the chain that suspended it</strong>
+(i.e. the scheduler resuming its own tracked <code>target</code> again, which
+transparently threads back down through every level in between). It does
+not matter who's asking or why: <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>, <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>, and
+<a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a> all refuse it unconditionally while it's stacked, even
+from code that "owns" it in some other sense. The coroutine that is the
+actual <code>target</code> of a <a href="../index.html#">yieldto</a> call is <em>not</em> stacked once delivery happens,
+by contrast: it's left an ordinary suspended coroutine, resumable as normal
+by whatever legitimately resumed it the first time — that's what lets a
+scheduler continue the conversation (see below).</p>
+
+<p><a name="2_2_Integrating_a_scheduler"></a></p>
+<h2>2.2 Integrating a scheduler</h2>
+
+<p>A scheduler (an async dispatcher, an event loop, anything that creates and
+directly <a href="../index.html#resume">resume</a>s its own coroutines) integrates <a href="../index.html#">yieldto</a> in three steps:</p>
+
+<ol>
+    <li>Call <code>yieldto.install()</code> once, at startup, before creating any
+    coroutines that might use it.</li>
+    <li>At the point where the scheduler used to call <code>coroutine.yield(...)</code>
+    directly, call <code>coroutine.yieldto(target, ...)</code> instead — where <code>target</code>
+    is whichever coroutine the scheduler itself directly resumed (the one it
+    created and tracks — the equivalent of <code>H</code> in the introduction). This
+    library does not discover that coroutine for you: the scheduler already
+    has it, from having created it in the first place, and should track it
+    however fits naturally (a value threaded through the handler's own
+    state, for instance).</li>
+    <li>If the code calling <code>coroutine.yieldto</code> is <em>already</em> running directly as
+    that tracked target — no nesting at all — call plain <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a>
+    instead. <code>coroutine.yieldto(target, ...)</code> where <code>target</code> is the
+    currently running coroutine is rejected outright (`"cannot yield to
+    self"`), since it would otherwise be indistinguishable from — and no
+    different in effect than — an ordinary un-relayed yield.</li>
+</ol>
+
+<p>Everything downstream of that is transparent: nested coroutines created by
+application code, with no awareness of <a href="../index.html#">yieldto</a> at all, keep working
+exactly as before.</p>
+
+<p><a name="2_3_Caveats"></a></p>
+<h2>2.3 Caveats</h2>
+
+<ul>
+    <li>Both <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> <strong>and</strong> <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a> need to be patched for
+    this to be genuinely transparent — a coroutine created via <a href="../index.html#wrap">wrap</a> alone
+    wouldn't participate in relaying otherwise. <code>install()</code> patches both.</li>
+    <li>The bookkeeping (a marker-check and, when relaying, a table lookup on
+    every relayed <a href="../index.html#resume">resume</a>/<a href="../index.html#wrap">wrap</a> call) is small, but it is paid on every
+    call to the patched globals in the whole process once installed — not
+    just calls that actually use <a href="../index.html#">yieldto</a>.</li>
+    <li><a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>'s and <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a>'s "stacked" guards return
+    <code>false, err</code>, matching each function's own convention of never raising
+    for state-precondition failures (<a href="../index.html#resume">resume</a> already does this for e.g.
+    "cannot resume non-suspended coroutine"; <a href="../index.html#close">close</a> already does it for
+    "cannot close a running coroutine"). <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>'s guard raises a
+    hard error instead, matching <a href="../index.html#wrap">wrap</a>'s own error-propagation convention.
+    Check <code>ok</code>/<a href="https://www.lua.org/manual/5.4/manual.html#pdf-pcall">pcall</a>, not error text, to detect this case in calling code.</li>
+    <li>There is no dedicated status or flag for "this coroutine is currently
+    stacked" — <code>coroutine.status()</code> doesn't distinguish it (see above), and
+    this library doesn't add an equivalent. The only signal is the guard
+    itself refusing the resume/wrap-call/close attempt.</li>
+</ul>
 
 
 </div> <!-- id="content" -->

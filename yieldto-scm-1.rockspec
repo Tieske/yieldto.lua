@@ -34,12 +34,6 @@ build = {
     ["yieldto.init"] = "src/yieldto/init.lua",
   },
 
-  install = {
-    bin = {
-      ["yieldto"] = "bin/yieldto.lua",
-    }
-  },
-
   copy_directories = {
     -- can be accessed by `luarocks yieldto doc` from the commandline
     "docs",

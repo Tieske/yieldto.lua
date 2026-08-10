@@ -1,0 +1,161 @@
+describe("yieldto", function()
+
+  local yieldto
+  local real_resume, real_wrap, real_yieldto, real_close
+
+
+  before_each(function()
+    real_resume = coroutine.resume
+    real_wrap = coroutine.wrap
+    real_yieldto = coroutine.yieldto
+    real_close = coroutine.close
+
+    package.loaded.yieldto = nil
+    yieldto = require "yieldto"
+    yieldto.install()
+  end)
+
+
+  after_each(function()
+    coroutine.resume = real_resume
+    coroutine.wrap = real_wrap
+    coroutine.yieldto = real_yieldto
+    coroutine.close = real_close
+  end)
+
+
+
+  describe("error propagation", function()
+
+    it("propagates an ordinary error, unrelated to yieldto, as false/err at every level", function()
+      local H, P, Q
+
+      H = coroutine.create(function()
+        local ok, err = coroutine.resume(P)
+        if not ok then
+          error(err, 0)
+        end
+        return ok, err
+      end)
+
+      P = coroutine.create(function()
+        local ok, err = coroutine.resume(Q)
+        if not ok then
+          error(err, 0)
+        end
+        return ok, err
+      end)
+
+      Q = coroutine.create(function()
+        error("boom")
+      end)
+
+      local ok, errmsg = coroutine.resume(H)
+      assert.is_false(ok)
+      assert.matches("boom", errmsg)
+      assert.equal("dead", coroutine.status(H))
+      assert.equal("dead", coroutine.status(P))
+      assert.equal("dead", coroutine.status(Q))
+    end)
+
+
+    it("propagates an error raised after a successful relay delivery", function()
+      -- The error happens in P's own code, *after* it already received a
+      -- reply from its coroutine.yieldto call -- exercising the case where
+      -- the relay machinery itself is no longer involved at all by the
+      -- time the error is raised. H's own coroutine.resume(P) call doesn't
+      -- return until P is fully done (errored, here) -- it spans both
+      -- outer resume(H, ...) round trips below, it isn't called twice.
+      local H, P
+
+      H = coroutine.create(function()
+        local ok, a = coroutine.resume(P)
+        if not ok then
+          error(a, 0)
+        end
+        return a
+      end)
+
+      P = coroutine.create(function()
+        local reply = coroutine.yieldto(H, "hello")
+        error("boom: " .. tostring(reply))
+      end)
+
+      local ok, a = coroutine.resume(H)
+      assert.is_true(ok)
+      assert.equal("hello", a)
+
+      local ok2, errmsg = coroutine.resume(H, "go")
+      assert.is_false(ok2)
+      assert.matches("boom: go", errmsg)
+    end)
+
+  end)
+
+
+
+  describe("coroutine.close()", function()
+
+    it("guards a stacked coroutine the same way as resume", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local H, P, Q
+
+      H = coroutine.create(function()
+        local ok, a = coroutine.resume(P)
+        assert(ok, a)
+        return a
+      end)
+
+      P = coroutine.create(function()
+        return coroutine.resume(Q)
+      end)
+
+      Q = coroutine.create(function()
+        coroutine.yieldto(H, "hello")
+      end)
+
+      local ok, a = coroutine.resume(H)
+      assert.is_true(ok)
+      assert.equal("hello", a)
+
+      local closed_ok, err = coroutine.close(P)
+      assert.is_false(closed_ok)
+      assert.matches("active yieldto relay", err)
+    end)
+
+
+    it("closes a merely-suspended, non-stacked coroutine exactly like stock Lua", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local H, P
+
+      H = coroutine.create(function()
+        local ok, a = coroutine.resume(P)
+        assert(ok, a)
+        return a
+      end)
+
+      P = coroutine.create(function()
+        coroutine.yieldto(H, "hello")
+      end)
+
+      local ok, a = coroutine.resume(H)
+      assert.is_true(ok)
+      assert.equal("hello", a)
+
+      -- H is suspended but is the delivery target, not "stacked".
+      local closed_ok = coroutine.close(H)
+      assert.is_true(closed_ok)
+      assert.equal("dead", coroutine.status(H))
+    end)
+
+  end)
+
+end)

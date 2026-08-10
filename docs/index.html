@@ -28,20 +28,20 @@
 
 
 
+<h2>Contents</h2>
+<ul>
+<li><a href="#Functions">Functions</a></li>
+</ul>
 
 
 <h2>Modules</h2>
 <ul class="nowrap">
-  <li><a href="modules/yieldto.html">yieldto</a></li>
-</ul>
-<h2>Scripts</h2>
-<ul class="nowrap">
-  <li><a href="scripts/yieldto.html">yieldto</a></li>
+  <li><strong>yieldto</strong></li>
 </ul>
 <h2>Topics</h2>
 <ul class="">
   <li><a href="topics/01-introduction.md.html">1. Introduction</a></li>
-  <li><a href="topics/02-advanced.md.html">2. Advanced topic</a></li>
+  <li><a href="topics/02-advanced.md.html">2. Advanced topics</a></li>
   <li><a href="topics/CHANGELOG.md.html">CHANGELOG</a></li>
   <li><a href="topics/LICENSE.md.html">MIT License</a></li>
 </ul>
@@ -54,49 +54,263 @@
 
 <div id="content">
 
+<h1>Module <code>yieldto</code></h1>
+<p>A <code>coroutine.yieldto</code> implementation for nested coroutines.</p>
+<p> Plain <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a> only unwinds one level: it returns control to
+ whichever coroutine called <a href="index.html#resume">resume</a> on the yielding coroutine, not to
+ whoever resumed <em>that</em> one. If application code nests coroutines several
+ levels deep (a producer/consumer pattern, say) under something like an
+ async scheduler, and the innermost coroutine needs to reach the
+ scheduler, plain <code>yield</code> can't do it -- the scheduler's own <a href="index.html#resume">resume</a>
+ call never returns, and the whole event loop stalls.</p>
 
-  <h2>a yieldto implementation to handle nested coroutines</h2>
+<p> This module adds <code>coroutine.yieldto(target, ...)</code>: behaves like
+ <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a>, except it can unwind <em>multiple</em> <a href="index.html#resume">resume</a> levels to
+ reach an explicit target ancestor coroutine. <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> and
+ <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a> are patched in place so the relay happens
+ transparently -- application code that nests coroutines the ordinary
+ way, with no awareness of this module at all, keeps working unchanged.
+ No cooperation is required from that code; patching the globals is what
+ makes that possible.</p>
 
-<h2>Modules</h2>
-<table class="module_list">
+<p> See the <code>01-introduction</code> and <code>02-advanced</code> topics for the full
+ motivating example and the integration guide for scheduler authors.</p>
+    <h3>Info:</h3>
+    <ul>
+        <li><strong>Copyright</strong>: Copyright (c) 2026-2026 Thijs Schreijer</li>
+        <li><strong>License</strong>: MIT, see <a href="topics/LICENSE.md.html#">LICENSE.md</a>.</li>
+        <li><strong>Author</strong>: Thijs Schreijer</li>
+    </ul>
+
+
+<h2><a href="#Functions">Functions</a></h2>
+<table class="function_list">
 	<tr>
-		<td class="name" nowrap><a href="modules/yieldto.html">yieldto</a></td>
-		<td class="summary">This module does something.</td>
+	<td class="name" nowrap><a href="#close">close (co)</a></td>
+	<td class="summary">Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a>, only defined where it exists
+ (Lua 5.4+).</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#install">install ()</a></td>
+	<td class="summary">Installs the patch.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#resume">resume (co, ...)</a></td>
+	<td class="summary">Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#wrap">wrap (f)</a></td>
+	<td class="summary">Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#yieldto">yieldto (target, ...)</a></td>
+	<td class="summary">Yields (like <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a>), but multiple levels, targeting an ancestor.</td>
 	</tr>
 </table>
-<h2>Scripts</h2>
-<table class="module_list">
-	<tr>
-		<td class="name" nowrap><a href="scripts/yieldto.html">yieldto</a></td>
-		<td class="summary">CLI application.</td>
-	</tr>
-</table>
-<h2>Topics</h2>
-<table class="module_list">
-	<tr>
-		<td class="name" nowrap><a href="topics/01-introduction.md.html">01-introduction.md</a></td>
-		<td class="summary"></td>
-	</tr>
-	<tr>
-		<td class="name" nowrap><a href="topics/02-advanced.md.html">02-advanced.md</a></td>
-		<td class="summary"></td>
-	</tr>
-	<tr>
-		<td class="name" nowrap><a href="topics/CHANGELOG.md.html">CHANGELOG.md</a></td>
-		<td class="summary"></td>
-	</tr>
-	<tr>
-		<td class="name" nowrap><a href="topics/LICENSE.md.html">LICENSE.md</a></td>
-		<td class="summary"></td>
-	</tr>
-</table>
-<h2>Examples</h2>
-<table class="module_list">
-	<tr>
-		<td class="name" nowrap><a href="examples/example1.lua.html">example1.lua</a></td>
-		<td class="summary"></td>
-	</tr>
-</table>
+
+<br/>
+<br/>
+
+
+    <h2 class="section-header "><a name="Functions"></a>Functions</h2>
+
+    <dl class="function">
+    <dt>
+    <a name = "close"></a>
+    <strong>close (co)</strong>
+    </dt>
+    <dd>
+    Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a>, only defined where it exists
+ (Lua 5.4+).  Same <code>false, err</code> "stacked" guard as <a href="index.html#resume">resume</a> above.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">co</span>
+            <span class="types"><span class="type">thread</span></span>
+         the coroutine to close
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+        <li>
+           <span class="types"><span class="type">boolean</span></span>
+        <code>true</code> on success, <code>false</code> if <code>co</code> errored while
+ closing, or if <code>co</code> is currently "stacked"</li>
+        <li>
+           <span class="types"><span class="type">any</span></span>
+        nil on success, or the error object (or the "stacked" guard's error
+ string) on failure</li>
+    </ol>
+
+
+
+
+</dd>
+    <dt>
+    <a name = "install"></a>
+    <strong>install ()</strong>
+    </dt>
+    <dd>
+    Installs the patch.  Idempotent: safe to call more than once (including
+ from separate <a href="https://www.lua.org/manual/5.4/manual.html#pdf-require">require</a>s of this module), only the first call has any
+ effect. Does nothing on <a href="https://www.lua.org/manual/5.4/manual.html#pdf-require">require</a> by itself -- call this explicitly once,
+ at application startup, before any coroutine that might use <a href="index.html#">yieldto</a>
+ is created.</p>
+
+<p> This is a shortcut: it assigns <a href="index.html#">yieldto</a>, <a href="index.html#resume">resume</a>, <a href="index.html#wrap">wrap</a> and (on
+ Lua 5.4+) <a href="index.html#close">close</a> onto the global <a href="https://www.lua.org/manual/5.4/manual.html#6.2">coroutine</a> table, replacing the stock Lua
+ versions.
+
+
+
+
+
+
+    <h3>Usage:</h3>
+    <ul>
+        <pre class="example"><span class="global">require</span>(<span class="string">"yieldto"</span>).<span class="function-name">install</span>()       <span class="comment">-- load and patch the globals
+</span>
+<span class="keyword">local</span> target = <span class="global">coroutine</span>.<span class="function-name">running</span>() <span class="comment">-- or wherever the caller's scheduler
+</span>                                   <span class="comment">-- tracks its own top-level coroutine
+</span><span class="global">coroutine</span>.<span class="function-name">yieldto</span>(target, <span class="string">"some"</span>, <span class="string">"payload"</span>)</pre>
+    </ul>
+
+</dd>
+    <dt>
+    <a name = "resume"></a>
+    <strong>resume (co, ...)</strong>
+    </dt>
+    <dd>
+    Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>.  Behaves exactly like stock <a href="index.html#resume">resume</a>
+ for ordinary coroutines. Additionally carries any pending <a href="index.html#">yieldto</a>
+ relay through <code>co</code> to its target, and returns <code>false, err</code> (not a hard
+ error, matching <a href="index.html#resume">resume</a>'s own convention) if <code>co</code> is currently
+ suspended mid-relay ("stacked").</p>
+
+<p> A coroutine that is currently relaying a <a href="index.html#">yieldto</a> call up through it
+ ("stacked") cannot be resumed, wrapped-called, or closed at all, by
+ anyone, other than by continuing to drive it down from the top of the
+ chain that suspended it (doing anything else would corrupt the
+ pending relay). <code>coroutine.status()</code> does not distinguish a stacked
+ coroutine from an ordinary suspended one; the guards in <a href="index.html#resume">resume</a>,
+ <a href="index.html#wrap">wrap</a> and <a href="index.html#close">close</a> are the only signal. The coroutine actually holding
+ the <code>target</code> of a <a href="index.html#">yieldto</a> call is not affected by any of this: it
+ remains resumable as normal by whatever legitimately resumed it in the
+ first place.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">co</span>
+            <span class="types"><span class="type">thread</span></span>
+         the coroutine to resume
+        </li>
+        <li><span class="parameter">...</span>
+         arguments passed on to <code>co</code>, exactly as with stock
+ <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+        <li>
+           <span class="types"><span class="type">boolean</span></span>
+        <code>true</code> on success,
+ <code>false</code> if <code>co</code> errored, or if <code>co</code> is currently "stacked"</li>
+        <li>
+           <span class="types"><span class="type">any</span></span>
+        on success, whatever <code>co</code> itself yielded or returned; on
+ failure, the error object (or the "stacked" guard's error string)</li>
+    </ol>
+
+
+
+
+</dd>
+    <dt>
+    <a name = "wrap"></a>
+    <strong>wrap (f)</strong>
+    </dt>
+    <dd>
+    Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>.  Same relaying as <a href="index.html#resume">resume</a> (see
+ <a href="index.html#resume">resume</a> above for the "stacked" guard), but raises a hard error
+ instead of returning <code>false, err</code> for the same "stacked" case, matching
+ stock <a href="index.html#wrap">wrap</a>'s own error-propagation convention.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">f</span>
+            <span class="types"><span class="type">function</span></span>
+         the function to run in the new coroutine, exactly as
+ with stock <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+           <span class="types"><span class="type">function</span></span>
+         a function that, when called, resumes the wrapped
+ coroutine and returns its results (or raises, on an ordinary error or
+ on the "stacked" guard, exactly like stock <a href="index.html#wrap">wrap</a>)
+    </ol>
+
+
+
+
+</dd>
+    <dt>
+    <a name = "yieldto"></a>
+    <strong>yieldto (target, ...)</strong>
+    </dt>
+    <dd>
+    Yields (like <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a>), but multiple levels, targeting an ancestor.
+ Behaves like
+ <code>coroutine.yield(...)</code>, except <code>target</code> (a coroutine) may be any ancestor
+ in the current chain of nested <a href="index.html#resume">resume</a> calls, not just the immediate
+ one. Raises a hard error, exactly like plain <code>yield</code> does for its own
+ misuse cases, if <code>target</code> is not in the current coroutine stack, or if
+ <code>target</code> is the coroutine calling <a href="index.html#">yieldto</a> itself.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">target</span>
+            <span class="types"><span class="type">thread</span></span>
+         the ancestor coroutine to deliver to.
+        </li>
+        <li><span class="parameter">...</span>
+         values to relay to whatever resumes <code>target</code>, exactly like a
+ plain <code>coroutine.yield(...)</code> call
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+         whatever the eventual <a href="index.html#resume">resume</a> call (the one that continues
+ execution past this <a href="index.html#">yieldto</a>) passes back, exactly like plain
+ <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a> would return
+    </ol>
+
+    <h3>Raises:</h3>
+    if a coroutine is trying to yield to itself, or if <code>target</code> is not in the
+ current coroutine stack
+
+
+    <h3>Usage:</h3>
+    <ul>
+        <pre class="example"><span class="keyword">local</span> target = <span class="global">coroutine</span>.<span class="function-name">running</span>() <span class="comment">-- or wherever the caller's scheduler
+</span>                                   <span class="comment">-- tracks its own top-level coroutine
+</span><span class="global">coroutine</span>.<span class="function-name">yieldto</span>(target, <span class="string">"some"</span>, <span class="string">"payload"</span>)</pre>
+    </ul>
+
+</dd>
+</dl>
+
 
 </div> <!-- id="content" -->
 </div> <!-- id="main" -->

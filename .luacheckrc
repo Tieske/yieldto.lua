@@ -3,7 +3,12 @@ redefined       = false
 max_line_length = 100
 
 globals = {
---    "ngx",
+    -- this library's whole purpose is patching these in place, and adding
+    -- coroutine.yieldto as a new field
+    "coroutine.resume",
+    "coroutine.wrap",
+    "coroutine.close",
+    "coroutine.yieldto",
 }
 
 not_globals = {

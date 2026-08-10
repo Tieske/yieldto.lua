@@ -1,8 +1,44 @@
--- example to add to documentation
+-- Minimal fake "scheduler" driving a 3-level nested coroutine chain,
+-- demonstrating the fix this library provides: H's own nested
+-- coroutine.resume(P) call never sees any of this happening -- it's
+-- ordinary, unmodified application code.
 
-for key, value in pairs(_G) do
-  if key:sub(1,1) == "_" and type(value) == "string" then
-    key = key:match("^_+(.+)$")
-    print(key, value)
+local yieldto = require "yieldto"
+yieldto.install()
+
+local H, P, Q
+
+H = coroutine.create(function()
+  local ok, err = coroutine.resume(P)
+  if not ok then
+    error(err, 0)
   end
+  return err
+end)
+
+P = coroutine.create(function()
+  local ok, err = coroutine.resume(Q)
+  if not ok then
+    error(err, 0)
+  end
+  return err
+end)
+
+Q = coroutine.create(function()
+  local reply = coroutine.yieldto(H, "GET /")
+  print("Q received reply:", reply)
+  return "done"
+end)
+
+-- The scheduler loop: resume H, and whenever it "yields" a request
+-- (delivered here transparently by yieldto, exactly as if H itself had
+-- produced it directly), fake doing the I/O and resume again with a
+-- result.
+local ok, value = coroutine.resume(H)
+while ok and coroutine.status(H) ~= "dead" do
+  print("scheduler got request:", value)
+  value = "200 OK"
+  ok, value = coroutine.resume(H, value)
 end
+
+print("H finished with:", ok, value)

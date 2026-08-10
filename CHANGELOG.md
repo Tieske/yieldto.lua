@@ -32,9 +32,6 @@ The scope of what is covered by the version number excludes:
 
 ### Version X.Y.Z, unreleased
 
-- a fix
-- a change
-
-### Version 0.1.0, released 01-Jan-2022
-
-- initial release
+- initial implementation: `coroutine.yieldto(target, ...)`, with
+  `coroutine.resume`/`coroutine.wrap`/`coroutine.close` patched in place to
+  relay it transparently through nested coroutines

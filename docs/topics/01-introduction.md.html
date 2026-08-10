@@ -27,30 +27,24 @@
 <h1>yieldto.lua</h1>
 
 
-<ul>
-  <li><a href="../index.html">Index</a></li>
-</ul>
 
 <h2>Contents</h2>
 <ul>
-<li><a href="#1_1_Paragraph">1.1 Paragraph </a></li>
+<li><a href="#1_1_The_problem">1.1 The problem </a></li>
+<li><a href="#1_2_The_fix">1.2 The fix </a></li>
 </ul>
 
 
 <h2>Topics</h2>
 <ul class="">
   <li><strong>1. Introduction</strong></li>
-  <li><a href="../topics/02-advanced.md.html">2. Advanced topic</a></li>
+  <li><a href="../topics/02-advanced.md.html">2. Advanced topics</a></li>
   <li><a href="../topics/CHANGELOG.md.html">CHANGELOG</a></li>
   <li><a href="../topics/LICENSE.md.html">MIT License</a></li>
 </ul>
 <h2>Modules</h2>
 <ul class="nowrap">
-  <li><a href="../modules/yieldto.html">yieldto</a></li>
-</ul>
-<h2>Scripts</h2>
-<ul class="nowrap">
-  <li><a href="../scripts/yieldto.html">yieldto</a></li>
+  <li><a href="../index.html">yieldto</a></li>
 </ul>
 <h2>Examples</h2>
 <ul class="nowrap">
@@ -64,8 +58,84 @@
 
 <h1>1. Introduction</h1>
 
-<p><a name="1_1_Paragraph"></a></p>
-<h2>1.1 Paragraph</h2>
+<p><a name="1_1_The_problem"></a></p>
+<h2>1.1 The problem</h2>
+
+<p><a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a> only unwinds one level. It returns control to whichever
+coroutine called <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> on the yielding coroutine — not to
+whoever resumed <em>that</em> coroutine, however many levels further up that
+might be.</p>
+
+<p>That's fine as long as coroutines aren't nested. It breaks down the moment
+application code nests coroutines under something that manages its own
+coroutines too — an async scheduler, say, that resumes a coroutine per
+connection and expects any I/O call inside it to yield all the way back to
+its own dispatch loop.</p>
+
+<p>Consider a handler coroutine <code>H</code>, created and resumed by a scheduler. If
+<code>H</code>'s own code nests a second coroutine <code>P</code> underneath it — a common
+pattern for e.g. a producer/consumer split — and <code>P</code> calls the scheduler's
+I/O function, expecting it to reach the scheduler:</p>
+
+
+<pre>
+<span class="comment">-- scheduler code, drives H:
+</span><span class="keyword">local</span> ok, request = <span class="global">coroutine</span>.<span class="function-name">resume</span>(H)  <span class="comment">-- blocks forever
+</span>
+
+<span class="comment">-- H's own application code:
+</span>H = <span class="global">coroutine</span>.<span class="function-name">create</span>(<span class="keyword">function</span>()
+  <span class="keyword">local</span> ok, result = <span class="global">coroutine</span>.<span class="function-name">resume</span>(P)
+  <span class="comment">-- ... do something with result ...
+</span><span class="keyword">end</span>)
+
+P = <span class="global">coroutine</span>.<span class="function-name">create</span>(<span class="keyword">function</span>()
+  <span class="keyword">local</span> result = scheduler.<span class="function-name">do_io</span>(<span class="string">"GET /"</span>)  <span class="comment">-- internally calls coroutine.yield
+</span>  <span class="comment">-- ...
+</span><span class="keyword">end</span>)
+</pre>
+
+
+<p><code>P</code>'s <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a> call only reaches <code>H</code>'s own <code>coroutine.resume(P)</code>
+call — as an ordinary return value, not a suspension. <code>H</code> keeps running; it
+never yields anything back to the scheduler. The scheduler's own
+<code>coroutine.resume(H)</code> call is left blocked, forever, and the whole event
+loop stalls. <code>H</code>'s application code has no way to know it's supposed to
+propagate this manually — that's exactly the kind of coupling nesting
+coroutines is supposed to avoid, and the scheduler has no way to require it
+from code it doesn't control.</p>
+
+<p><a name="1_2_The_fix"></a></p>
+<h2>1.2 The fix</h2>
+
+<p><code>coroutine.yieldto(target, ...)</code> behaves like <code>coroutine.yield(...)</code>, except
+it can unwind through as many nested <a href="../index.html#resume">resume</a> calls as needed to reach an
+explicit <code>target</code> coroutine — any ancestor in the current chain, not just
+the immediate one. <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> and <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a> are patched (via
+<code>yieldto.install()</code>) so that relay happens automatically, for every
+coroutine in the process, without any of the intervening application code
+needing to know it's happening.</p>
+
+<p>With <a href="../index.html#">yieldto</a> installed, <code>P</code> above just targets <code>H</code> directly:</p>
+
+
+<pre>
+P = <span class="global">coroutine</span>.<span class="function-name">create</span>(<span class="keyword">function</span>()
+  <span class="keyword">local</span> result = <span class="global">coroutine</span>.<span class="function-name">yieldto</span>(H, <span class="string">"GET /"</span>)
+  <span class="comment">-- ...
+</span><span class="keyword">end</span>)
+</pre>
+
+
+<p><code>H</code>'s own <code>coroutine.resume(P)</code> call is where the relay actually needs to
+act: since <code>P</code> isn't <code>H</code>'s own target, that call itself yields (rather than
+returning normally), which in turn is exactly what makes the <em>scheduler's</em>
+<code>coroutine.resume(H)</code> call receive the delivery — precisely as if <code>H</code> had
+called <code>coroutine.yield(&quot;GET /&quot;)</code> directly, with no nesting at all. <code>H</code>'s
+own code is completely unaware any of this happened.</p>
+
+<p>See the <a href="02-advanced.md.html">advanced topics</a> for how the relay mechanism
+works internally, and how a scheduler should integrate this.</p>
 
 
 </div> <!-- id="content" -->

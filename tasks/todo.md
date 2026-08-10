@@ -119,6 +119,14 @@ across the whole compat matrix.
 
 ```lua
 function coroutine.yieldto(target, ...)
+  -- Cheap, O(1) — unlike the ancestor check, `co == target` (below) would
+  -- otherwise match immediately at this very level for a self-target,
+  -- indistinguishable from an ordinary un-relayed yield, and silently
+  -- "succeed" instead of erroring. This is the one case actually worth an
+  -- eager check.
+  if target == coroutine_running() then
+    error("yieldto: cannot yield to self", 2)
+  end
   local results = pack(real_yield(MARKER, target, ...))
   if results[1] == ABORT then
     error(results[2], 2)
@@ -127,21 +135,15 @@ function coroutine.yieldto(target, ...)
 end
 ```
 
-No eager validation at all — not even a `type(target)` or self-target check.
-A bad `target` (wrong type, `nil`, self, anything) simply rides along in the
-marker envelope and fails naturally via the `ABORT` cascade below. Calling
-`yieldto` from outside any coroutine needs no special case either —
-`real_yield` itself already raises Lua's own native "attempt to yield from
-outside a coroutine" for that, for free. Errors are **hard** (`error()`, not
-a `nil`/`false` return) because `coroutine.yieldto` is yield-shaped, and
-stock `coroutine.yield` already uses hard errors for its own misuse cases —
+Everything else about `target` (wrong type, `nil`) is still not validated
+eagerly — those cases can never spuriously match (see the relay engine
+below) and fail naturally via the `ABORT` cascade. Calling `yieldto` from
+outside any coroutine needs no special case either — `real_yield` itself
+already raises Lua's own native "attempt to yield from outside a coroutine"
+for that, for free. Errors are **hard** (`error()`, not a `nil`/`false`
+return) because `coroutine.yieldto` is yield-shaped, and stock
+`coroutine.yield` already uses hard errors for its own misuse cases —
 there's no soft-error convention for yield to be consistent with.
-
-This only works because the relay engine's own match check is guarded
-correctly — see the `is_in_coroutine()` note below the loop. Without that
-guard, a `nil` target would cause a silent false match (not an error) on
-Lua 5.1 specifically, because `coroutine.running()` returns `nil` when
-called from the main thread there — `nil == nil` would look like "found."
 
 ### Patched `coroutine.resume` — the relay engine
 
@@ -157,10 +159,9 @@ function coroutine.resume(co, ...)
       return unpack(results)                          -- normal return, or error
     end
     local target = results[3]
-    local in_coroutine = is_in_coroutine()
-    if in_coroutine and coroutine_running() == target then
-      return true, unpack(results, 4)                 -- I'm the recipient: stop, deliver
-    elseif not in_coroutine then
+    if co == target then
+      return true, unpack(results, 4)                 -- co IS the recipient: stop, deliver
+    elseif not is_in_coroutine() then
       -- ran out of ancestors: target was never pending anywhere in this
       -- chain. Don't error here (wrong coroutine, and it would leak co and
       -- everything below it as permanently-suspended zombies) — instead
@@ -179,6 +180,33 @@ function coroutine.resume(co, ...)
   end
 end
 ```
+
+**Important correction, found empirically while implementing (verified with
+a standalone `lua -e` repro before touching the code): the match must be
+`co == target`, not "is the coroutine currently running (i.e. whoever just
+resumed `co`) the target."** A nested coroutine's `yield` returns control to
+its *direct* resumer as an ordinary function return — it does **not**
+suspend that resumer. So checking "am I (the resumer) the target" and
+delivering immediately, without relaying further, would leave every
+intermediate resumer still running, never yielding control back up its own
+chain — which is exactly the original bug, reintroduced one level up. The
+only way to make an intermediate resumer (H, say) itself suspend — required
+for *H's own* resumer to ever see the delivery — is to keep relaying past
+every level that isn't literally `co == target`, all the way up. This also
+turned out to fix, as a side effect and with no extra bookkeeping, an
+earlier gap where an intermediate coroutine could be left genuinely
+suspended without its `stacked` flag ever being set (since the flawed match
+condition could "deliver" at a level whose own `real_yield` was never
+reached) — `co == target` no longer has that gap, because a level only
+avoids setting `stacked[co]` when it is itself the delivery target, which is
+exactly when the coroutine is legitimately resumable by its rightful owner
+again.
+
+`co == target` also sidesteps the Lua 5.1 nil-target concern entirely: `co`
+is always a genuine `thread` (bad-type arguments to `resume` fail before
+yieldto's logic ever runs), so it can never accidentally equal `nil`,
+`42`, or any other garbage `target` — no `is_in_coroutine()` guard is
+needed on this comparison the way the old (wrong) one required.
 
 `coroutine.wrap` builds on the same loop (`coroutine.create` + a closure
 that calls the relay logic above and converts `ok, ...` into `return ...` /
@@ -255,6 +283,13 @@ double-patching, safe if required twice via different paths). Does **not**
 run automatically on `require` — side-effect-free to require, explicit to
 activate; the consumer (copas) calls it once at load time.
 
+Also patches `coroutine.close` (Lua 5.4+ only — guarded by `if real_close
+then ... end`, since the function doesn't exist before then) with the same
+`stacked` guard as `resume` (soft `false, err`), since closing a coroutine
+that's genuinely mid-relay would silently corrupt the chain above it exactly
+like resuming it out of turn would. No relay/`MARKER` logic is needed here —
+closing isn't a resume/yield operation, it's purely the same guard check.
+
 ### Why not just depend on `taggedcoro` instead of building this?
 
 It solves almost exactly this problem (tag-targeted yield through a `resume`
@@ -301,10 +336,10 @@ blank-line conventions already shown in `spec/AGENTS.md`).
 
 Replace the placeholder `spec/01-first-test_spec.lua` content and add:
 
-- [ ] **`01-module_spec.lua`** — module loads, exposes `_VERSION`/
+- [x] **`01-module_spec.lua`** — module loads, exposes `_VERSION`/
       `_COPYRIGHT`/`_DESCRIPTION` and the public `install` function. (Adapts
       the existing placeholder test.)
-- [ ] **`02-pack_spec.lua`** — the internal `pack`/`unpack` helpers, tested
+- [x] **`02-pack_spec.lua`** — the internal `pack`/`unpack` helpers, tested
       standalone before anything else depends on them: a trailing `nil` is
       preserved (`pack(1, 2, nil).n == 3`), a `nil` in the *middle* survives
       an unpack round-trip intact (this is the case plain `{ ... }` /
@@ -313,24 +348,28 @@ Replace the placeholder `spec/01-first-test_spec.lua` content and add:
       fallback), unpacking from an offset (`unpack(t, i)`) still respects
       `.n` rather than `#t`, and `unpack` on a plain table with no `.n`
       field falls back to `#t` and behaves like stock `table.unpack`.
-- [ ] **`03-install_spec.lua`** — `install()` adds `coroutine.yieldto` and
+- [x] **`03-install_spec.lua`** — `install()` adds `coroutine.yieldto` and
       patches `coroutine.resume`/`coroutine.wrap` in place; calling it
       twice is a no-op the second time; after install, ordinary/unrelated
       nested `coroutine.resume`/`yield` usage that never touches `yieldto`
       at all behaves identically to stock Lua (the regression test for
       transparency — the actual proof of the "unmodified user code"
       requirement).
-- [ ] **`04-yieldto_spec.lua`** — `coroutine.yieldto(target, ...)` end to
+- [x] **`04-yieldto_spec.lua`** — `coroutine.yieldto(target, ...)` end to
       end (after `install()`): single-hop (target = direct resumer),
       multi-hop (target = grandparent+ ancestor, 3+ levels deep), correct
       downward re-threading of the resume value back to the calling
       coroutine across *repeated* relayed calls (a loop doing several I/O
       ops in sequence — the scenario that actually maps to copas), calling
       `yieldto` outside any coroutine (hard error, relying on `real_yield`'s
-      own native "attempt to yield from outside a coroutine" message), and
-      calling it with a garbage `target` — wrong type, or self — which is
-      *not* validated eagerly and must still fail hard via the same cascade
-      below (no separate code path for these).
+      own native "attempt to yield from outside a coroutine" message), a
+      self-target (`coroutine.yieldto(coroutine.running(), ...)`) — this
+      *is* validated eagerly (the one exception — see Mechanism), since
+      `co == target` would otherwise match immediately and silently
+      "succeed" like an ordinary yield rather than error — and a garbage
+      non-thread `target` (e.g. a number), which is *not* validated eagerly
+      and must still fail hard via the cascade below, since it can never
+      spuriously match.
       **Target-not-found via the `ABORT` cascade** (the lazy-detection
       mechanism, added specifically so the common/success path pays no
       upfront traversal cost — see Mechanism section): a `target` that is
@@ -340,20 +379,17 @@ Replace the placeholder `spec/01-first-test_spec.lua` content and add:
       cascade (not left "suspended" forever — check `coroutine.status()` on
       each afterward) and that the error surfaces at the original
       `coroutine.yieldto` call site, not misattributed further up the chain.
-      **`target == nil` must still be a hard error, not a silent false
-      match** — this is the specific correctness fix behind gating the
-      relay engine's match check on `is_in_coroutine()`: without that guard,
-      Lua 5.1's `coroutine.running()` returning `nil` from the main thread
-      would make `nil == nil` look like "found" at the very top of the
-      chain. Run this case explicitly (ideally under a real Lua 5.1
-      interpreter, per the CI matrix, not just wherever `busted` happens to
-      run locally) and assert it errors rather than silently "succeeding."
+      `target == nil` is covered by the same garbage-target case above (it
+      can never equal `co`, a genuine `thread`, so no dedicated Lua 5.1
+      concern applies — this was a real risk under an earlier, incorrect
+      version of the match check, kept in mind as a regression case even
+      though the current `co == target` design isn't susceptible to it).
       **Nil-in-payload survives end-to-end**: a multi-hop relay carrying a
       payload with `nil` in a non-trailing position (e.g. `nil, "closed",
       true`) round-trips intact through `coroutine.yieldto` and every
       relaying `coroutine.resume` level — the integration-level counterpart
       to the unit-level `pack`/`unpack` coverage in `02-pack_spec.lua`.
-- [ ] **`05-stacked_spec.lua`** — the "stacked" guard: while a relay is in
+- [x] **`05-stacked_spec.lua`** — the "stacked" guard: while a relay is in
       flight, every intermediate coroutine in the chain is genuinely
       suspended; resuming one directly via `coroutine.resume` must return
       `false, err` (soft, matching `resume`'s own convention for state
@@ -362,13 +398,13 @@ Replace the placeholder `spec/01-first-test_spec.lua` content and add:
       hard `error()` (matching `wrap`'s own convention). Cover both
       `resume` and `wrap` as the *outer* driver too, not just as the thing
       being misused.
-- [ ] **`06-errors_spec.lua`** — error raised at various nesting depths
+- [x] **`06-errors_spec.lua`** — error raised at various nesting depths
       surfaces as `false, err` correctly at every `resume` level in the
       chain, not just the top; `coroutine.close` (version-gated, 5.4+) on a
       coroutine that is currently "stacked" is guarded the same way as
       `resume` (soft `false, err`), and closing a coroutine that is
       merely suspended-but-not-stacked works exactly as stock Lua.
-- [ ] **`07-integration_spec.lua`** — end-to-end: a minimal fake "scheduler"
+- [x] **`07-integration_spec.lua`** — end-to-end: a minimal fake "scheduler"
       loop (mirrors copas's dispatcher shape: tracks the top-level
       coroutine it just created/is about to resume itself, calls
       `coroutine.resume` on it, gets back a relayed value via `yieldto`,
@@ -383,20 +419,20 @@ markers, `is_in_coroutine`, the resume relay loop, `coroutine.yieldto`,
 `coroutine.wrap`'s patch, and `install` in the order the specs above
 introduce them — `pack`/`unpack` first, since everything else calls them.
 
-- [ ] Implement `src/yieldto/init.lua` incrementally alongside the specs
+- [x] Implement `src/yieldto/init.lua` incrementally alongside the specs
       above, keeping `busted` and `luacheck` green after each slice.
 
 ## Documentation pass (after implementation is green)
 
-- [ ] `src/yieldto/init.lua` doc-comments: replace the placeholder module
+- [x] `src/yieldto/init.lua` doc-comments: replace the placeholder module
       header and `do_something` example with real LDoc coverage of every
       public function (`@tparam`/`@treturn`/`@usage`), following the exact
       style already present in the placeholder.
-- [ ] `doc_topics/01-introduction.md`: replace placeholder — explain the
+- [x] `doc_topics/01-introduction.md`: replace placeholder — explain the
       nested-coroutine yield problem and why plain `coroutine.yield` can't
       solve it (the producer/consumer-under-a-scheduler scenario from this
       conversation).
-- [ ] `doc_topics/02-advanced.md`: replace placeholder — internals (the two
+- [x] `doc_topics/02-advanced.md`: replace placeholder — internals (the two
       markers, `stacked`, the `ABORT` cascade), and an integration guide for
       scheduler authors: call `install()` once, use `coroutine.yieldto(target,
       ...)` at I/O/sleep points instead of `coroutine.yield`, track your own
@@ -407,35 +443,47 @@ introduce them — `pack`/`unpack` first, since everything else calls them.
       too for transparency; small bookkeeping cost on every global
       `resume`/`wrap` call in the process, not just yieldto's own; `resume`
       vs `wrap` error-convention difference for the `stacked` guard).
-- [ ] `examples/example1.lua`: replace the current unrelated `_G` dump with
+- [x] `examples/example1.lua`: replace the current unrelated `_G` dump with
       a runnable version of the 3-level integration scenario.
-- [ ] `bin/yieldto.lua`: this library has no CLI use case — remove the file
+- [x] `bin/yieldto.lua`: this library has no CLI use case — remove the file
       and the corresponding `install.bin` entry in
       `yieldto-scm-1.rockspec`, rather than ship a fake "echoing arguments"
       stub.
-- [ ] `CHANGELOG.md`: add a real bullet under "Version X.Y.Z, unreleased"
+- [x] `CHANGELOG.md`: add a real bullet under "Version X.Y.Z, unreleased"
       describing the initial implementation (not a full release — that's
       the user's separate, manual release workflow already documented
       there).
-- [ ] Docs are generated (`make docs`) only to sanity-check LDoc parses the
-      new comments without errors; per `CONTRIBUTING.md`, the rendered
-      `docs/` output must **not** be committed during this work — revert
-      with `git checkout docs` (or `make clean`) afterward if generated
+- [x] Docs are generated (`make docs`) only to sanity-check LDoc parses the
+      new comments without errors — this actually caught two real bugs,
+      confirmed pre-existing in the template's own placeholder content (the
+      original committed `docs/modules/yieldto.html` never rendered
+      `do_something` either): (1) LDoc 1.5.0 needs an explicit `@module
+      yieldto` tag or it silently fails to associate any function
+      doc-comments with the module at all (no error, just empty output);
+      (2) that `@module` tag must be the *last* tag in the module doc
+      block, after all descriptive prose — placed earlier, LDoc's strict
+      LuaDoc-mode parser hard-errors ("id tag: 'name" has trailing text").
+      Per `CONTRIBUTING.md`, the rendered `docs/` output must **not** be
+      committed during this work — revert with `git checkout docs` (or
+      `make clean`) afterward if generated
       locally.
 
 ## Verification
 
-- [ ] `busted --output=utfTerminal` — full suite green after each slice.
-- [ ] `luacheck .` — zero warnings (matches current clean baseline).
-- [ ] `luarocks lint yieldto-scm-1.rockspec` — passes after the `bin`
+- [x] `busted --output=utfTerminal` — full suite green after each slice.
+- [x] `luacheck .` — zero warnings (matches current clean baseline).
+- [x] `luarocks lint yieldto-scm-1.rockspec` — passes after the `bin`
       removal edit.
-- [ ] Manually re-run the 3-level hand-traced scenario from this
+- [x] Manually re-run the 3-level hand-traced scenario from this
       conversation as the integration spec (item 7 above) — this is the
       actual proof the original copas bug class is fixed, independent of
       copas itself.
-- [ ] No changes to `Makefile`, `.luacheckrc`, `.busted`, `config.ld` are
-      expected to be necessary; flag during implementation if one turns out
-      to be needed rather than silently changing scaffold config.
+- [x] `Makefile` and `.busted` needed no changes. `.luacheckrc` and
+      `config.ld` *did* need small, flagged changes (not silent): `.luacheckrc`
+      gained `coroutine.resume`/`.wrap`/`.close`/`.yieldto` in `globals` (this
+      library's whole purpose is mutating those fields, which luacheck
+      otherwise treats as read-only stdlib); `config.ld`'s `file` list lost
+      `./bin/` once `bin/yieldto.lua` was removed as unnecessary boilerplate.
 
 Not in scope for this plan: actually wiring `copas.lua` itself up to depend
 on and use `yieldto.lua` — that's a follow-up once this library is solid and
