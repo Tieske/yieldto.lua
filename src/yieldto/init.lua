@@ -133,7 +133,7 @@ end
 local M = {}
 M._VERSION = "0.0.1"
 M._COPYRIGHT = "Copyright (c) 2026-2026 Thijs Schreijer"
-M._DESCRIPTION = "a yieldto implementation to handle nested coroutines"
+M._DESCRIPTION = "yield past intermediate coroutines directly to a specific ancestor"
 
 M._pack = pack
 M._unpack = unpack

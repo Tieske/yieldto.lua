@@ -5,7 +5,7 @@
 
 # yieldto.lua
 
-a yieldto implementation to handle nested coroutines
+yield past intermediate coroutines directly to a specific ancestor
 
 ## License and copyright
 
