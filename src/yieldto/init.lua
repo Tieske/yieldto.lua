@@ -50,6 +50,22 @@ local real_yield = coroutine.yield
 local real_close = coroutine.close -- may be nil before Lua 5.4
 local coroutine_running = coroutine.running
 
+-- Normalizes `coroutine_running()` to always return `thread, is_main` --
+-- 5.2+ (and most LuaJIT builds) already return that shape, so this is a
+-- no-op there: paid once, here, rather than on every relayed call. Lua
+-- 5.1 (and any LuaJIT built without 5.2 compat) returns a single value,
+-- itself `nil` from the main thread -- there is no thread object it can
+-- hand back -- so `nil` becomes the only value that can stand in for
+-- "main" on those. Detected by return count, not `_VERSION`: LuaJIT's
+-- shape depends on how it was built, not which Lua it claims to be.
+if select("#", coroutine_running()) == 1 then
+  local running_51 = coroutine_running
+  coroutine_running = function()
+    local co = running_51()
+    return co, co == nil
+  end
+end
+
 local installed = false
 
 -- Tags a yieldto(target, ...) payload so relaying is unambiguous: only
@@ -70,27 +86,16 @@ local stacked = setmetatable({}, { __mode = "k" })
 
 
 
--- Lua 5.1's coroutine.running() returns nil from the main thread; 5.2+
--- returns the main thread object plus `true`. coroutine.isyieldable() only
--- exists on 5.2+, so this can't rely on it.
-local function is_in_coroutine()
-  local co, is_main = coroutine_running()
-  if is_main == nil then
-    return co ~= nil
-  end
-  return not is_main
-end
-
-
-
 -- Shared by the patched coroutine.resume and coroutine.wrap: resumes `co`,
 -- and if it yields a yieldto marker, relays it one level further up by
 -- yielding here too -- unless `co` itself *is* the intended target, in
 -- which case it delivers the payload as a normal return instead (to
 -- whoever just resumed `co` -- exactly like an ordinary, un-relayed yield
--- would), or unless there's nowhere further to relay to, in which case it
--- cascades an ABORT back down the same chain the marker came up (see
--- coroutine.yieldto).
+-- would). If there's nowhere further to relay to -- this call was itself
+-- made directly from the real main thread/chunk, not from within another
+-- coroutine -- the target can only ever be main itself: deliver here if it
+-- matches, or cascade an ABORT back down the same chain the marker came up
+-- (see coroutine.yieldto) if it doesn't.
 --
 -- The match must be `co == target`, not "is the current coroutine the
 -- target" -- a nested coroutine's yield returns control to its *direct*
@@ -103,18 +108,22 @@ local function relay_resume(co, ...)
   local args = pack(...)
   while true do
     local results = pack(real_resume(co, unpack(args)))
-    if not results[1] or results[2] ~= MARKER then
+    if not (results[1] and results[2] == MARKER) then
       return unpack(results) -- normal return, or an ordinary error
     end
     local target = results[3]
     if co == target then
       return true, unpack(results, 4) -- co IS the recipient: stop, deliver
-    elseif not is_in_coroutine() then
-      args = pack(ABORT, "yieldto: target is not in the current coroutine stack")
-    else
+    end
+    local running_co, is_main = coroutine_running()
+    if not is_main then
       stacked[co] = true
       args = pack(real_yield(unpack(results, 2))) -- relay one level up, block
       stacked[co] = nil
+    elseif target == running_co then
+      return true, unpack(results, 4) -- main IS the recipient: stop, deliver
+    else
+      args = pack(ABORT, "yieldto: target is not in the current coroutine stack")
     end
   end
 end
@@ -135,10 +144,16 @@ M._unpack = unpack
 -- Behaves like
 -- `coroutine.yield(...)`, except `target` (a coroutine) may be any ancestor
 -- in the current chain of nested `resume` calls, not just the immediate
--- one. Raises a hard error, exactly like plain `yield` does for its own
--- misuse cases, if `target` is not in the current coroutine stack, or if
--- `target` is the coroutine calling `yieldto` itself.
--- @tparam thread target the ancestor coroutine to deliver to.
+-- one -- including the real main thread/chunk, if that's what ultimately
+-- resumed the chain. Raises a hard error, exactly like plain `yield` does
+-- for its own misuse cases, if `target` is not in the current coroutine
+-- stack, or if `target` is the coroutine calling `yieldto` itself.
+-- @tparam thread|nil target the ancestor coroutine to deliver to --
+-- ordinarily a `thread`, obtained the same way for main as for any other
+-- coroutine: `coroutine.running()`. On Lua 5.1 specifically, that call
+-- returns `nil` for main (5.1 has no thread object for it at all), so
+-- `nil` is accepted there as the sentinel for "the main thread/chunk" --
+-- everywhere else, `nil` is simply an invalid target.
 -- @param ... values to relay to whatever resumes `target`, exactly like a
 -- plain `coroutine.yield(...)` call
 -- @return whatever the eventual `resume` call (the one that continues

@@ -80,6 +80,17 @@ Everything downstream of that is transparent: nested coroutines created by
 application code, with no awareness of `yieldto` at all, keep working
 exactly as before.
 
+`target` doesn't have to be a coroutine the scheduler created with
+`coroutine.create`/`coroutine.wrap` — it can also be the real main
+thread/chunk itself, for a simple script that creates and resumes
+coroutines directly from main with no dedicated dispatcher coroutine in
+between. Get it the same way as any other target: `coroutine.running()`.
+On Lua 5.1 that call returns a bare `nil` when made from main (5.1 has no
+thread object representing it at all); `yieldto` accepts that `nil` as the
+main-thread sentinel there, and nowhere else. This needs no version check
+on your part — `coroutine.running()` already returns the right value for
+whichever Lua you're running on.
+
 ## 2.3 Caveats
 
 * Both `coroutine.resume` **and** `coroutine.wrap` need to be patched for

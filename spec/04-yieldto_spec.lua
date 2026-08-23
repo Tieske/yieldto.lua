@@ -44,6 +44,30 @@ describe("yieldto", function()
     end)
 
 
+    it("delivers the payload to the main coroutine", function()
+      -- `me` here IS the right sentinel on every supported Lua version:
+      -- a real thread object on 5.2+, or a bare nil on 5.1 (which has no
+      -- thread object for main at all) -- coroutine_context() in init.lua
+      -- resolves either one correctly, so this needs no version check.
+      local H, P
+      local me = coroutine.running()
+
+      H = coroutine.create(function()
+        local ok, a = coroutine.resume(P)
+        assert(ok, a)
+        return a
+      end)
+
+      P = coroutine.create(function()
+        coroutine.yieldto(me, "hello")
+      end)
+
+      local ok, a = coroutine.resume(H)
+      assert.is_true(ok)
+      assert.equal("hello", a)
+    end)
+
+
     it("delivers the payload when target is a multi-level ancestor", function()
       -- This is the actual fix for the motivating copas bug: H's own
       -- resume(P) call must NOT just receive the payload as an ordinary
@@ -232,7 +256,15 @@ describe("yieldto", function()
       end)
 
 
-      it("raises rather than silently matching, for a nil target", function()
+      it("treats a bare nil as invalid on 5.2+, but as the main sentinel on 5.1", function()
+        -- Feature-detected, not a `_VERSION` string check: this is exactly
+        -- the same test coroutine_context() itself uses to decide what
+        -- identifies "main" -- see init.lua. On 5.1, coroutine.running()
+        -- returns a bare nil for main (no thread object exists for it at
+        -- all), which is why nil is accepted there and nowhere else.
+        local _, is_main_returns_boolean = coroutine.running()
+        local is_51_style = is_main_returns_boolean == nil
+
         local H, Q
 
         H = coroutine.create(function()
@@ -247,9 +279,14 @@ describe("yieldto", function()
           coroutine.yieldto(nil, "x")
         end)
 
-        local ok, errmsg = coroutine.resume(H)
-        assert.is_false(ok)
-        assert.matches("not in the current coroutine stack", errmsg)
+        local ok, result = coroutine.resume(H)
+        if is_51_style then
+          assert.is_true(ok)
+          assert.equal("x", result)
+        else
+          assert.is_false(ok)
+          assert.matches("not in the current coroutine stack", result)
+        end
       end)
 
     end)
