@@ -4,6 +4,27 @@ describe("yieldto", function()
   local real_resume, real_wrap, real_yieldto, real_close
 
 
+  -- Derives this build's own "resume/close a normal coroutine" error
+  -- messages, the same way src/yieldto/init.lua itself does (via the
+  -- unpatched `real_resume`/`real_close`), so the assertions below hold
+  -- regardless of wording differences between Lua versions/builds.
+  local function stock_errors()
+    local resume_err, close_err
+    local outer
+    outer = coroutine.create(function()
+      real_resume(coroutine.create(function()
+        local _
+        _, resume_err = real_resume(outer)
+        if real_close then
+          _, close_err = pcall(real_close, outer)
+        end
+      end))
+    end)
+    real_resume(outer)
+    return resume_err, close_err
+  end
+
+
   before_each(function()
     real_resume = coroutine.resume
     real_wrap = coroutine.wrap
@@ -99,7 +120,7 @@ describe("yieldto", function()
 
   describe("coroutine.close()", function()
 
-    it("guards a stacked coroutine the same way as resume", function()
+    it("guards a stacked coroutine the same way as resume (both raise)", function()
       if not coroutine.close then
         pending("coroutine.close is not available before Lua 5.4")
         return
@@ -126,9 +147,10 @@ describe("yieldto", function()
       assert.is_true(ok)
       assert.equal("hello", a)
 
-      local closed_ok, err = coroutine.close(P)
-      assert.is_false(closed_ok)
-      assert.matches("active yieldto relay", err)
+      local _, close_err = stock_errors()
+      assert.has_error(function()
+        coroutine.close(P)
+      end, close_err)
     end)
 
 

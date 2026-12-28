@@ -32,6 +32,17 @@ The scope of what is covered by the version number excludes:
 
 ### Version X.Y.Z, unreleased
 
+- BREAKING: patch `coroutine.status` too, so a "stacked" coroutine (one
+  currently relaying someone else's `yieldto` call upward, and not
+  resumable by anyone) reports `"normal"`, matching what stock Lua itself
+  reports for a coroutine that resumed another and is waiting on it,
+  instead of `"suspended"`. Also make `coroutine.close`'s "stacked" guard
+  raise a hard error instead of returning `false, err`, matching stock
+  `close`'s own convention for this kind of state-precondition failure.
+  `resume`'s and `wrap`'s "stacked" guards now also use the current
+  build's own stock error message instead of a `yieldto`-specific one (not
+  itself a breaking change -- see "Version scoping" above -- but worth
+  noting since code may have matched on the old text)
 - BREAKING: fix `coroutine.yieldto(target, ...)` so `target` itself is the
   coroutine that continues running (its pending `resume` call receives the
   values), instead of whoever resumed `target`. Code written against the

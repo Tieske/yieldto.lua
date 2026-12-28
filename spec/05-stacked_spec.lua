@@ -4,6 +4,24 @@ describe("yieldto", function()
   local real_resume, real_wrap, real_yieldto
 
 
+  -- Derives this build's own "resume a normal coroutine" error message,
+  -- the same way src/yieldto/init.lua itself does (via the unpatched
+  -- `real_resume`), so the assertions below hold regardless of wording
+  -- differences between Lua versions/builds.
+  local function stock_resume_error()
+    local err
+    local outer
+    outer = coroutine.create(function()
+      real_resume(coroutine.create(function()
+        local _
+        _, err = real_resume(outer)
+      end))
+    end)
+    real_resume(outer)
+    return err
+  end
+
+
   before_each(function()
     real_resume = coroutine.resume
     real_wrap = coroutine.wrap
@@ -47,13 +65,15 @@ describe("yieldto", function()
       assert.is_true(ok)
       assert.equal("hello", a)
 
+      local resume_err = stock_resume_error()
+
       local ok_p, err_p = coroutine.resume(P, "hijack")
       assert.is_false(ok_p)
-      assert.matches("active yieldto relay", err_p)
+      assert.equal(resume_err, err_p)
 
       local ok_q, err_q = coroutine.resume(Q, "hijack")
       assert.is_false(ok_q)
-      assert.matches("active yieldto relay", err_q)
+      assert.equal(resume_err, err_q)
     end)
 
 
@@ -78,9 +98,10 @@ describe("yieldto", function()
       assert.is_true(ok)
       assert.equal("hello", a)
 
+      local resume_err = stock_resume_error()
       assert.has_error(function()
         p_fn("hijack")
-      end)
+      end, resume_err)
     end)
 
 

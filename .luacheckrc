@@ -8,6 +8,7 @@ globals = {
     "coroutine.resume",
     "coroutine.wrap",
     "coroutine.close",
+    "coroutine.status",
     "coroutine.yieldto",
 }
 
