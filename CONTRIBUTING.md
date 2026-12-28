@@ -79,7 +79,7 @@ Use `make test` and `make lint` to run the tests. Coverage information will be i
 
 **AI agents** should NOT use the makefile to test but directly use Busted as specified in `spec/AGENTS.md`.
 
-In this library we adhere to a rigorous standard of quality: every feature, function, or component added to the codebase is accompanied by comprehensive tests, where reasonable and applicable. This ensures reliability, maintainability, and robustness, and provides a safety net for future changes. Exceptions to this rule are documented and justified, so that our development process remains transparent.
+Every feature, function, or component added to the codebase should come with tests, where that's reasonable. Document and justify any exception.
 
 Be sensible, write tests, increase coverage.
 
@@ -96,9 +96,9 @@ Use the `Makefile` to generate the documentation (`make docs`), and to clean it 
 
 ## Code style
 
-In order to ensure a healthy and consistent codebase, we ask of you that you
-respect the adopted code style. This section contains a non-exhaustive list
-of preferred styles for writing Lua. It is opinionated but common.
+To keep the codebase healthy and consistent, please follow the code style
+below. This section contains a non-exhaustive list of preferred styles for
+writing Lua. It is opinionated but common.
 
 Basic rules for indentation etc can be found in `.luacheckrc` and `.editorconfig`.
 

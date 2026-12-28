@@ -1,7 +1,6 @@
--- Minimal fake "scheduler" driving a 3-level nested coroutine chain,
--- demonstrating the fix this library provides: H's own nested
--- coroutine.resume(P) call never sees any of this happening -- it's
--- ordinary, unmodified application code.
+-- Minimal fake "scheduler" driving a 3-level nested coroutine chain. H's
+-- own nested coroutine.resume(P) call never sees any of this happening:
+-- it's ordinary, unmodified application code.
 
 local yieldto = require "yieldto"
 yieldto.install()

@@ -82,11 +82,11 @@ describe("yieldto", function()
 
     it("propagates an error raised after a successful relay delivery", function()
       -- The error happens in P's own code, *after* it already received a
-      -- reply from its coroutine.yieldto call -- exercising the case where
-      -- the relay machinery itself is no longer involved at all by the
-      -- time the error is raised. H's own coroutine.resume(P) call doesn't
-      -- return until P is fully done (errored, here) -- it spans both
-      -- outer resume(H, ...) round trips below, it isn't called twice.
+      -- reply from its coroutine.yieldto call, exercising the case where
+      -- the relay machinery itself plays no further part by the time the
+      -- error is raised. H's own coroutine.resume(P) call doesn't return
+      -- until P is fully done (errored, here): it spans both outer
+      -- resume(H, ...) round trips below, it isn't called twice.
       -- Target is main (`me`): H has no loop of its own to drive a second
       -- round itself, so only the outer driver can thread the reply down.
       local H, P
@@ -161,7 +161,7 @@ describe("yieldto", function()
       end
 
       -- Target is main (`me`), so H genuinely suspends to relay P's
-      -- yieldto upward -- but only P is "stacked"; H itself isn't, so it
+      -- yieldto upward, but only P is "stacked"; H itself isn't, so it
       -- stays closeable like any ordinary suspended coroutine.
       local H, P
       local me = coroutine.running()
@@ -193,14 +193,14 @@ describe("yieldto", function()
   describe("coroutine.close() cascading to stacked children", function()
 
     -- Builds a coroutine whose body declares a `<close>` variable (via
-    -- `load`, so that syntax -- Lua 5.4+ only -- never reaches this
-    -- file's own parser on older Lua; every caller here is already behind
-    -- a `coroutine.close` guard) recording `name` into `log` when closed,
+    -- `load`, so that syntax, Lua 5.4+ only, never reaches this file's
+    -- own parser on older Lua; every caller here is already behind a
+    -- `coroutine.close` guard) recording `name` into `log` when closed,
     -- then runs `action`. Kept in a single loaded chunk, with `action`
     -- called from the *same* function that declares the `<close>`
     -- variable, so it stays in scope for as long as `action` (and
     -- whatever it resumes or yields through) is still running or
-    -- suspended -- closing only when this coroutine itself finally does.
+    -- suspended: it closes only when this coroutine itself finally does.
     local function make_closer(name, log, should_fail, action)
       local chunk = assert(load([[
         local name, log, should_fail, action = ...
@@ -251,8 +251,8 @@ describe("yieldto", function()
       end
 
       -- Z, not main, is the yieldto target: it is itself resumed by
-      -- main, and resumes co1 -- co1 ends up "stacked" (relaying for
-      -- co2) exactly as in the main-is-target case above, so closing co1
+      -- main, and resumes co1. co1 ends up "stacked" (relaying for co2)
+      -- exactly as in the main-is-target case above, so closing co1
       -- must cascade through co2 and co3 the same way.
       local log = {}
       local Z, co1, co2, co3
@@ -332,8 +332,8 @@ describe("yieldto", function()
       end
 
       -- Deep in the cascade, co1 (the one `coroutine.close` was actually
-      -- called with) is temporarily marked "stacked" too -- see
-      -- `close_stack` -- so its own grandchild's `__close` handler can't
+      -- called with) is temporarily marked "stacked" too (see
+      -- `close_stack`), so its own grandchild's `__close` handler can't
       -- corrupt the close already in progress by resuming or closing it.
       local main_co = coroutine.running()
       local resume_err, close_err = stock_errors()
@@ -373,7 +373,7 @@ describe("yieldto", function()
 
       -- co2's own `__close` handler closes co3 again: co3 is already
       -- "dead" by then (innermost closes first), so this is just an
-      -- ordinary already-dead `coroutine.close` call -- a harmless
+      -- ordinary already-dead `coroutine.close` call, a harmless
       -- no-op, exactly like stock Lua's.
       local me = coroutine.running()
       local co1, co2, co3
@@ -406,11 +406,11 @@ describe("yieldto", function()
 
   describe("coroutine.wrap() closes the coroutine on error", function()
 
-    -- Builds (via `load`, so `<close>` -- Lua 5.4+ only -- never reaches
+    -- Builds (via `load`, so `<close>`, Lua 5.4+ only, never reaches
     -- this file's own parser on older Lua; every caller here is already
     -- behind a `coroutine.close` guard) a `coroutine.wrap`'d function
     -- whose body declares a `<close>` variable, recording into `box`
-    -- when closed, then raises `raise` -- a string or any other error
+    -- when closed, then raises `raise`, a string or any other error
     -- value. If `close_fails` is true, the handler itself raises instead.
     local function wrap_closing(box, raise, close_fails)
       local chunk = assert(load([[
@@ -479,7 +479,7 @@ describe("yieldto", function()
 
 
     it("fails a second call the same way stock does: cannot resume a dead coroutine", function()
-      -- General `wrap` behaviour, not specific to Lua 5.4+ `close` --
+      -- General `wrap` behaviour, not specific to Lua 5.4+ `close`;
       -- runs on every supported Lua.
       local function stock_dead_error()
         local co = coroutine.create(function() error("boom", 0) end)
@@ -505,7 +505,7 @@ describe("yieldto", function()
 
     -- Lua 5.5+ lets `close()` take no arguments at all to close the
     -- coroutine currently running; on 5.4, the same call just raises a
-    -- "bad argument" error instead -- feature-detected here (not a
+    -- "bad argument" error instead. Feature-detected here (not a
     -- `_VERSION` check) by actually trying it, from inside a real,
     -- unpatched coroutine, the same way `04-yieldto_spec.lua` detects
     -- other version-dependent behaviour.

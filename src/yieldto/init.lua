@@ -5,14 +5,14 @@
 -- whoever resumed *that* one. If application code nests coroutines several
 -- levels deep (a producer/consumer pattern, say) under something like an
 -- async scheduler, and the innermost coroutine needs to reach the
--- scheduler, plain `yield` can't do it -- the scheduler's own `resume`
+-- scheduler, plain `yield` can't do it: the scheduler's own `resume`
 -- call never returns, and the whole event loop stalls.
 --
 -- This module adds `coroutine.yieldto(target, ...)`: behaves like
 -- `coroutine.yield`, except it can unwind *multiple* `resume` levels to
 -- reach an explicit target ancestor coroutine. `coroutine.resume` and
 -- `coroutine.wrap` are patched in place so the relay happens
--- transparently -- application code that nests coroutines the ordinary
+-- transparently: application code that nests coroutines the ordinary
 -- way, with no awareness of this module at all, keeps working unchanged.
 -- No cooperation is required from that code; patching the globals is what
 -- makes that possible.
@@ -51,12 +51,12 @@ local real_close = coroutine.close -- may be nil before Lua 5.4
 local real_status = coroutine.status
 local coroutine_running = coroutine.running
 
--- Normalizes `coroutine_running()` to always return `thread, is_main` --
+-- Normalizes `coroutine_running()` to always return `thread, is_main`:
 -- 5.2+ (and most LuaJIT builds) already return that shape, so this is a
 -- no-op there: paid once, here, rather than on every relayed call. Lua
 -- 5.1 (and any LuaJIT built without 5.2 compat) returns a single value,
--- itself `nil` from the main thread -- there is no thread object it can
--- hand back -- so `nil` becomes the only value that can stand in for
+-- itself `nil` from the main thread (there is no thread object it can
+-- hand back), so `nil` becomes the only value that can stand in for
 -- "main" on those. Detected by return count, not `_VERSION`: LuaJIT's
 -- shape depends on how it was built, not which Lua it claims to be.
 if select("#", coroutine_running()) == 1 then
@@ -68,7 +68,7 @@ if select("#", coroutine_running()) == 1 then
 end
 
 -- The stock messages for resuming/closing a "normal" coroutine (one that
--- resumed another and is waiting on it) -- wording varies by build (see
+-- resumed another and is waiting on it), wording varies by build (see
 -- the `stacked` coroutines below, which must fail the same way), so these
 -- are captured from a real "normal" coroutine instead of hardcoded. `outer`
 -- is "normal" by the time `inner` tries to resume/close it: `outer`
@@ -118,17 +118,17 @@ local relaying = setmetatable({}, { __mode = "kv" })
 
 -- Shared by the patched coroutine.resume and coroutine.wrap: resumes `co`,
 -- and if it yields a yieldto marker, checks whether the coroutine *running
--- this very relay frame* is the intended target -- if so, it delivers the
+-- this very relay frame* is the intended target: if so, it delivers the
 -- payload as a normal return instead (to whoever just resumed `co`, which
--- is exactly who's running this frame -- the target itself continues,
+-- is exactly who's running this frame; the target itself continues,
 -- exactly as `coroutine.yieldto`'s contract promises). Otherwise it relays
 -- the request one level further up by yielding here too, unless this frame
 -- is itself running directly in the real main thread/chunk, with nowhere
--- further to relay to -- then it cascades an ABORT back down the same
+-- further to relay to; then it cascades an ABORT back down the same
 -- chain the marker came up (see coroutine.yieldto) instead.
 --
 -- The match must be "is the coroutine running this relay frame the
--- target", not "is `co` (the coroutine just resumed) the target" -- a
+-- target", not "is `co` (the coroutine just resumed) the target": a
 -- nested coroutine's yield returns control to its *direct* resumer as an
 -- ordinary function return, it does not suspend the resumer. `co` names
 -- who was resumed, one level below whoever is actually running right now;
@@ -174,15 +174,15 @@ M._unpack = unpack
 -- Behaves like
 -- `coroutine.yield(...)`, except `target` (a coroutine) may be any ancestor
 -- in the current chain of nested `resume` calls, not just the immediate
--- one -- including the real main thread/chunk, if that's what ultimately
+-- one, including the real main thread/chunk, if that's what ultimately
 -- resumed the chain. Raises a hard error, exactly like plain `yield` does
 -- for its own misuse cases, if `target` is not in the current coroutine
 -- stack, or if `target` is the coroutine calling `yieldto` itself.
--- @tparam thread|nil target the ancestor coroutine to deliver to --
+-- @tparam thread|nil target the ancestor coroutine to deliver to:
 -- ordinarily a `thread`, obtained the same way for main as for any other
 -- coroutine: `coroutine.running()`. On Lua 5.1 specifically, that call
 -- returns `nil` for main (5.1 has no thread object for it at all), so
--- `nil` is accepted there as the sentinel for "the main thread/chunk" --
+-- `nil` is accepted there as the sentinel for "the main thread/chunk";
 -- everywhere else, `nil` is simply an invalid target.
 -- @param ... values to relay to whatever resumes `target`, exactly like a
 -- plain `coroutine.yield(...)` call
@@ -216,7 +216,7 @@ end
 -- for ordinary coroutines. Additionally carries any pending `yieldto`
 -- relay through `co` to its target, and returns `false, err` (not a hard
 -- error, matching `resume`'s own convention) if `co` is currently
--- suspended mid-relay ("stacked") -- the same `err` stock `resume` itself
+-- suspended mid-relay ("stacked"), the same `err` stock `resume` itself
 -- gives for a non-suspended coroutine, since `coroutine.status(co)`
 -- reports it as `"normal"` too (see `status` below).
 --
@@ -249,10 +249,10 @@ end
 -- instead of returning `false, err` for the same "stacked" case, matching
 -- stock `wrap`'s own error-propagation convention. On Lua 5.4+, also
 -- closes the wrapped coroutine when it errors, exactly like stock `wrap`
--- does -- the caller never gets a handle to it, so this is the only
+-- does: the caller never gets a handle to it, so this is the only
 -- chance for its own `<close>` variables to run. If closing itself
 -- raises (or itself returns a different error), that error is what
--- propagates, replacing the original -- again matching stock `wrap`.
+-- propagates, replacing the original, again matching stock `wrap`.
 -- @tparam function f the function to run in the new coroutine, exactly as
 -- with stock `coroutine.wrap`
 -- @treturn function a function that, when called, resumes the wrapped
@@ -283,13 +283,13 @@ end
 
 if real_close then
   -- Closes `co` and, if it is relaying for a child (`relaying[co]`),
-  -- closes that child first -- recursively, so the whole stack below `co`
+  -- closes that child first, recursively, so the whole stack below `co`
   -- closes innermost first, like normal stack unwinding. Stock Lua leaves
   -- a closed coroutine's own resumees alone, because those merely
   -- *yielded* and stay independently resumable/closable by anyone holding
   -- a reference. A stacked child never yielded on its own behalf: it is
   -- paused *inside* its resumer's own `resume` call, with only that
-  -- resumer able to continue it -- once that resumer is gone, nobody can.
+  -- resumer able to continue it; once that resumer is gone, nobody can.
   --
   -- While a child closes, `co` itself is marked "stacked" too (even
   -- though it isn't, from the relay's point of view): closing or
@@ -308,7 +308,7 @@ if real_close then
     -- (the leaf being closed first, say): `real_close` below tears it
     -- down directly, without ever returning through the suspended
     -- `real_yield` in its own relay_resume frame, so that frame's usual
-    -- cleanup never runs -- clear it here instead, or `coroutine.status`
+    -- cleanup never runs; clear it here instead, or `coroutine.status`
     -- would keep reporting "normal" for an already-closed coroutine.
     stacked[co] = nil
     local co_ok, co_err = real_close(co)
@@ -325,23 +325,23 @@ if real_close then
 
   --- Replacement for `coroutine.close`, only defined where it exists
   -- (Lua 5.4+). Raises a hard error, exactly like stock `close` does for
-  -- a `"normal"` coroutine, if `co` is currently "stacked" -- matching
+  -- a `"normal"` coroutine, if `co` is currently "stacked": matching
   -- `close`'s own convention of raising (not returning `false, err`) for
   -- state-precondition failures. Otherwise, closes `co` and, if `co` is
   -- itself relaying someone else's `yieldto` call for a stacked child,
-  -- closes that whole stack first, innermost first -- see `close_stack`.
+  -- closes that whole stack first, innermost first; see `close_stack`.
   --
   -- Called with no arguments at all (not even an explicit `nil`), on Lua
-  -- 5.5+, closes the coroutine currently running instead -- a distinct
+  -- 5.5+, closes the coroutine currently running instead: a distinct
   -- stock feature with its own argument-count check, and not something
-  -- `yieldto` has anything to add: the running coroutine is, by
+  -- `yieldto` has anything to add. The running coroutine is, by
   -- definition, never "stacked" or itself relaying for a child (both
   -- only ever apply to a coroutine while it is suspended, not while it
   -- is the one actually executing), so this goes straight to `real_close`
   -- rather than through the checks above, which an explicit `nil` would
   -- fail anyway. Passing an explicit `nil` is not the same call on 5.5:
   -- it still means "close this specific (nonexistent) thread", which
-  -- stock itself rejects -- `close_stack` below does too.
+  -- stock itself rejects; `close_stack` below does too.
   -- @tparam[opt] thread co the coroutine to close; omit entirely (Lua
   -- 5.5+) to close the one currently running
   -- @treturn[1] boolean `true` on success, `false` if `co`, or any child
@@ -365,7 +365,7 @@ end
 
 --- Replacement for `coroutine.status`. Behaves exactly like stock
 -- `status` for every coroutine except a "stacked" one, for which it
--- reports `"normal"` instead of `"suspended"` -- matching how stock Lua
+-- reports `"normal"` instead of `"suspended"`, matching how stock Lua
 -- itself reports a coroutine that resumed another and is waiting on it,
 -- not currently resumable by anyone. This keeps `"suspended"` meaning
 -- exactly one thing: resumable right now. Without this, code such as
@@ -387,7 +387,7 @@ end
 
 --- Installs the patch. Idempotent: safe to call more than once (including
 -- from separate `require`s of this module), only the first call has any
--- effect. Does nothing on `require` by itself -- call this explicitly once,
+-- effect. Does nothing on `require` by itself; call this explicitly once,
 -- at application startup, before any coroutine that might use `yieldto`
 -- is created.
 --

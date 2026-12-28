@@ -29,14 +29,13 @@ describe("yieldto", function()
       -- Mirrors copas's own dispatcher shape: it creates and directly
       -- resumes exactly one coroutine ("H"), nested under which
       -- application code further nests P and Q as an ordinary
-      -- producer/consumer pattern -- exactly the original bug scenario
-      -- this library exists to fix. Before this library, H's own
+      -- producer/consumer pattern. Without yieldto, H's own
       -- coroutine.resume(P) call would just receive Q's yielded value as
       -- ordinary data and keep running, leaving the scheduler's
       -- coroutine.resume(H) call blocked forever.
       --
       -- The target is the scheduler itself (`scheduler`, here the test's
-      -- own coroutine -- main, since the loop below runs directly at the
+      -- own coroutine, main, since the loop below runs directly at the
       -- top level, with no dispatcher coroutine of its own in between),
       -- not H: H has no loop of its own, so only the scheduler's repeated
       -- coroutine.resume(H, ...) calls can thread each I/O result back
@@ -76,7 +75,7 @@ describe("yieldto", function()
 
       -- The scheduler loop: resume H, and whenever it "yields" a request
       -- (delivered here transparently by yieldto, exactly as if H itself
-      -- had produced it directly -- no awareness of P or Q needed at all),
+      -- had produced it directly, no awareness of P or Q needed at all),
       -- do the "I/O" and resume again with the result.
       local ok, value = coroutine.resume(H)
       while ok and coroutine.status(H) ~= "dead" do
