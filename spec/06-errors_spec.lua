@@ -66,7 +66,10 @@ describe("yieldto", function()
       -- time the error is raised. H's own coroutine.resume(P) call doesn't
       -- return until P is fully done (errored, here) -- it spans both
       -- outer resume(H, ...) round trips below, it isn't called twice.
+      -- Target is main (`me`): H has no loop of its own to drive a second
+      -- round itself, so only the outer driver can thread the reply down.
       local H, P
+      local me = coroutine.running()
 
       H = coroutine.create(function()
         local ok, a = coroutine.resume(P)
@@ -77,7 +80,7 @@ describe("yieldto", function()
       end)
 
       P = coroutine.create(function()
-        local reply = coroutine.yieldto(H, "hello")
+        local reply = coroutine.yieldto(me, "hello")
         error("boom: " .. tostring(reply))
       end)
 
@@ -103,6 +106,7 @@ describe("yieldto", function()
       end
 
       local H, P, Q
+      local me = coroutine.running()
 
       H = coroutine.create(function()
         local ok, a = coroutine.resume(P)
@@ -115,7 +119,7 @@ describe("yieldto", function()
       end)
 
       Q = coroutine.create(function()
-        coroutine.yieldto(H, "hello")
+        coroutine.yieldto(me, "hello")
       end)
 
       local ok, a = coroutine.resume(H)
@@ -134,7 +138,11 @@ describe("yieldto", function()
         return
       end
 
+      -- Target is main (`me`), so H genuinely suspends to relay P's
+      -- yieldto upward -- but only P is "stacked"; H itself isn't, so it
+      -- stays closeable like any ordinary suspended coroutine.
       local H, P
+      local me = coroutine.running()
 
       H = coroutine.create(function()
         local ok, a = coroutine.resume(P)
@@ -143,14 +151,14 @@ describe("yieldto", function()
       end)
 
       P = coroutine.create(function()
-        coroutine.yieldto(H, "hello")
+        coroutine.yieldto(me, "hello")
       end)
 
       local ok, a = coroutine.resume(H)
       assert.is_true(ok)
       assert.equal("hello", a)
+      assert.equal("suspended", coroutine.status(H))
 
-      -- H is suspended but is the delivery target, not "stacked".
       local closed_ok = coroutine.close(H)
       assert.is_true(closed_ok)
       assert.equal("dead", coroutine.status(H))

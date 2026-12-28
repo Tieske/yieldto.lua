@@ -27,6 +27,7 @@ describe("yieldto", function()
 
     it("returns false, err via resume for every intermediate coroutine mid-relay", function()
       local H, P, Q
+      local me = coroutine.running()
 
       H = coroutine.create(function()
         local ok, a = coroutine.resume(P)
@@ -39,7 +40,7 @@ describe("yieldto", function()
       end)
 
       Q = coroutine.create(function()
-        coroutine.yieldto(H, "hello")
+        coroutine.yieldto(me, "hello")
       end)
 
       local ok, a = coroutine.resume(H)
@@ -58,9 +59,10 @@ describe("yieldto", function()
 
     it("raises a hard error from a wrap-function whose coroutine is mid-relay", function()
       local H, Q, p_fn
+      local me = coroutine.running()
 
       Q = coroutine.create(function()
-        coroutine.yieldto(H, "hello")
+        coroutine.yieldto(me, "hello")
       end)
 
       p_fn = coroutine.wrap(function()
@@ -83,29 +85,36 @@ describe("yieldto", function()
 
 
     it("does not block the legitimate continuation of the delivery target itself", function()
-      -- H is suspended after delivery too, but it is NOT "stacked" -- it's
-      -- the delivery target, legitimately resumable again by its own
-      -- rightful owner (the same code that resumed it the first time).
-      local H, P
+      -- H is the target, and an intermediate ancestor of P and Q (H
+      -- resumes P resumes Q). It never suspends to receive the delivery
+      -- -- it gets "hello" back as the ordinary return of its own
+      -- coroutine.resume(P) call -- so it's never "stacked", and remains
+      -- free to keep driving P (and, through it, Q) itself.
+      local H, P, Q
 
       H = coroutine.create(function()
         local ok, a = coroutine.resume(P)
         assert(ok, a)
-        return a
+        local ok2, b = coroutine.resume(P, "reply")
+        assert(ok2, b)
+        return a, b
       end)
 
       P = coroutine.create(function()
+        local ok, v = coroutine.resume(Q)
+        assert(ok, v)
+        return v
+      end)
+
+      Q = coroutine.create(function()
         local reply = coroutine.yieldto(H, "hello")
         return reply
       end)
 
-      local ok, a = coroutine.resume(H)
+      local ok, a, b = coroutine.resume(H)
       assert.is_true(ok)
       assert.equal("hello", a)
-
-      local ok2, a2 = coroutine.resume(H, "reply")
-      assert.is_true(ok2)
-      assert.equal("reply", a2)
+      assert.equal("reply", b)
     end)
 
   end)

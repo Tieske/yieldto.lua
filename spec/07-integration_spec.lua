@@ -27,14 +27,22 @@ describe("yieldto", function()
 
     it("delivers I/O requests from a 3-level nested chain back to the scheduler", function()
       -- Mirrors copas's own dispatcher shape: it creates and directly
-      -- resumes exactly one coroutine ("H"), tracking that reference as
-      -- the yieldto target -- it never sees P or Q, which application code
-      -- nests underneath H as an ordinary producer/consumer pattern,
-      -- exactly the original bug scenario this library exists to fix.
-      -- Before this library, H's own coroutine.resume(P) call would just
-      -- receive Q's yielded value as ordinary data and keep running,
-      -- leaving the scheduler's coroutine.resume(H) call blocked forever.
+      -- resumes exactly one coroutine ("H"), nested under which
+      -- application code further nests P and Q as an ordinary
+      -- producer/consumer pattern -- exactly the original bug scenario
+      -- this library exists to fix. Before this library, H's own
+      -- coroutine.resume(P) call would just receive Q's yielded value as
+      -- ordinary data and keep running, leaving the scheduler's
+      -- coroutine.resume(H) call blocked forever.
+      --
+      -- The target is the scheduler itself (`scheduler`, here the test's
+      -- own coroutine -- main, since the loop below runs directly at the
+      -- top level, with no dispatcher coroutine of its own in between),
+      -- not H: H has no loop of its own, so only the scheduler's repeated
+      -- coroutine.resume(H, ...) calls can thread each I/O result back
+      -- down to Q.
       local H, P, Q
+      local scheduler = coroutine.running()
       local log = {}
 
       local function fake_io(request)
@@ -59,9 +67,9 @@ describe("yieldto", function()
       end)
 
       Q = coroutine.create(function()
-        local r1 = coroutine.yieldto(H, "request-1")
+        local r1 = coroutine.yieldto(scheduler, "request-1")
         table.insert(log, "got:" .. r1)
-        local r2 = coroutine.yieldto(H, "request-2")
+        local r2 = coroutine.yieldto(scheduler, "request-2")
         table.insert(log, "got:" .. r2)
         return "done"
       end)

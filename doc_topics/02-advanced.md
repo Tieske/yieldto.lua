@@ -4,20 +4,22 @@
 
 `coroutine.resume` is patched to loop: it resumes the coroutine as normal,
 and if that coroutine yielded a `yieldto` request rather than an ordinary
-value, it checks whether *it just resumed the target itself*. If so, it
-delivers the payload as its own normal return value — exactly as if the
-resumed coroutine had called plain `coroutine.yield`. If not, it relays the
-request one level further up by yielding itself, and waits to be resumed
-again before continuing the loop.
+value, it checks whether *it itself* (the code currently running this
+relay step) *is* the target. If so, it delivers the payload as its own
+normal return value — exactly as if the resumed coroutine had called plain
+`coroutine.yield`, and the target coroutine keeps running from there,
+completely unsuspended. If not, it relays the request one level further up
+by yielding itself, and waits to be resumed again before continuing the
+loop.
 
-The match has to be "is the coroutine I just resumed the target", not "am I
-the target" — a coroutine's `yield` only ever returns control to its
-*direct* resumer as an ordinary function return; it never suspends that
-resumer. So the only way to make an intermediate resumer itself suspend —
-which is required for *its own* resumer, further up, to ever see the
-delivery — is to keep relaying past every level that isn't literally the
-resumed coroutine equalling `target`, all the way up to wherever `target`
-was actually resumed from.
+The match has to be "am I the target", not "is the coroutine I just
+resumed the target" — a coroutine's `yield` only ever returns control to
+its *direct* resumer as an ordinary function return; it never suspends
+that resumer. So checking the resumed coroutine instead of the one
+currently running the relay would keep relaying straight past the real
+target the first time it isn't also the thing it directly resumed itself
+— delivering one level too high, to whoever resumed *it*, rather than to
+the target.
 
 Two private, unforgeable marker tables drive this, so relaying is always
 unambiguous — never a value-shape guess, and never at risk of colliding
@@ -57,28 +59,29 @@ scheduler continue the conversation (see below).
 ## 2.2 Integrating a scheduler
 
 A scheduler (an async dispatcher, an event loop, anything that creates and
-directly `resume`s its own coroutines) integrates `yieldto` in three steps:
+directly `resume`s its own coroutines) integrates `yieldto` in two steps:
 
 1. Call `yieldto.install()` once, at startup, before creating any
    coroutines that might use it.
-2. At the point where the scheduler used to call `coroutine.yield(...)`
-   directly, call `coroutine.yieldto(target, ...)` instead — where `target`
-   is whichever coroutine the scheduler itself directly resumed (the one it
-   created and tracks — the equivalent of `H` in the introduction). This
-   library does not discover that coroutine for you: the scheduler already
-   has it, from having created it in the first place, and should track it
-   however fits naturally (a value threaded through the handler's own
-   state, for instance).
-3. If the code calling `coroutine.yieldto` is *already* running directly as
-   that tracked target — no nesting at all — call plain `coroutine.yield`
-   instead. `coroutine.yieldto(target, ...)` where `target` is the
-   currently running coroutine is rejected outright (`"cannot yield to
-   self"`), since it would otherwise be indistinguishable from — and no
-   different in effect than — an ordinary un-relayed yield.
+2. At the point where application code used to call `coroutine.yield(...)`
+   to reach the scheduler, call `coroutine.yieldto(target, ...)` instead —
+   where `target` is the coroutine *the scheduler itself runs in*, not the
+   one it resumes. Get it with `coroutine.running()`, called from the
+   scheduler's own code (the equivalent of where `H` is resumed in the
+   introduction), and track it however fits naturally (a value threaded
+   through the handler's own state, for instance). This library does not
+   discover that coroutine for you: the scheduler is the only thing that
+   knows which one it is.
 
 Everything downstream of that is transparent: nested coroutines created by
 application code, with no awareness of `yieldto` at all, keep working
-exactly as before.
+exactly as before. Code running directly in the scheduler's own tracked
+task, without any further nesting, can call `coroutine.yieldto(target, ...)`
+too, exactly like nested code does — it's no longer a special case. The
+only time `yieldto` rejects a call outright (`"cannot yield to self"`) is
+when `target` is literally the coroutine making the call, which is never
+true for any genuine relay: a coroutine's own direct resumer, at minimum,
+is always some other coroutine.
 
 `target` doesn't have to be a coroutine the scheduler created with
 `coroutine.create`/`coroutine.wrap` — it can also be the real main

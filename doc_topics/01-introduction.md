@@ -54,11 +54,18 @@ the immediate one. `coroutine.resume` and `coroutine.wrap` are patched (via
 coroutine in the process, without any of the intervening application code
 needing to know it's happening.
 
-With `yieldto` installed, `P` above just targets `H` directly:
+With `yieldto` installed, `P` above targets the scheduler directly — not
+`H`. `target` is whoever's *own* `coroutine.resume` call should continue
+running with the delivered values; here that's the scheduler's own
+`resume(H)` call, not `H` itself (the scheduler resumes `H` directly, with
+no dispatcher coroutine of its own in between — so the scheduler's own
+identity, `coroutine.running()`, is the target to reach):
 
 ```lua
+local scheduler = coroutine.running() -- captured in the scheduler itself
+
 P = coroutine.create(function()
-  local result = coroutine.yieldto(H, "GET /")
+  local result = coroutine.yieldto(scheduler, "GET /")
   -- ...
 end)
 ```
