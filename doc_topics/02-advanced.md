@@ -155,3 +155,11 @@ whichever Lua you're running on.
   for its own `<close>` variables to run. If closing itself raises, that
   error replaces the original, again matching stock. This holds whether or
   not the error has anything to do with `yieldto`.
+* On Lua 5.5+, `coroutine.close()` -- with no arguments at all, not even
+  an explicit `nil` -- closes whichever coroutine is currently running,
+  a distinct stock feature `yieldto` has nothing to add to: the running
+  coroutine is never "stacked", nor itself relaying for a child (both
+  only ever apply to a suspended coroutine), so this goes straight to the
+  real, unpatched `close`. An explicit `coroutine.close(nil)` is a
+  different call -- "close this (nonexistent) thread" -- and stock Lua
+  itself rejects it; so does this library's own `close`.
