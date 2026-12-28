@@ -62,7 +62,7 @@
 <h2>1.1 The problem</h2>
 
 <p><a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a> only unwinds one level. It returns control to whichever
-coroutine called <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> on the yielding coroutine — not to
+coroutine called <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> on the yielding coroutine, not to
 whoever resumed <em>that</em> coroutine, however many levels further up that
 might be.</p>
 
@@ -73,8 +73,8 @@ connection and expects any I/O call inside it to yield all the way back to
 its own dispatch loop.</p>
 
 <p>Consider a handler coroutine <code>H</code>, created and resumed by a scheduler. If
-<code>H</code>'s own code nests a second coroutine <code>P</code> underneath it — a common
-pattern for e.g. a producer/consumer split — and <code>P</code> calls the scheduler's
+<code>H</code>'s own code nests a second coroutine <code>P</code> underneath it (a common
+pattern for e.g. a producer/consumer split), and <code>P</code> calls the scheduler's
 I/O function, expecting it to reach the scheduler:</p>
 
 
@@ -97,11 +97,11 @@ P = <span class="global">coroutine</span>.<span class="function-name">create</sp
 
 
 <p><code>P</code>'s <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a> call only reaches <code>H</code>'s own <code>coroutine.resume(P)</code>
-call — as an ordinary return value, not a suspension. <code>H</code> keeps running; it
+call, as an ordinary return value, not a suspension. <code>H</code> keeps running; it
 never yields anything back to the scheduler. The scheduler's own
 <code>coroutine.resume(H)</code> call is left blocked, forever, and the whole event
 loop stalls. <code>H</code>'s application code has no way to know it's supposed to
-propagate this manually — that's exactly the kind of coupling nesting
+propagate this manually, which is exactly the kind of coupling nesting
 coroutines is supposed to avoid, and the scheduler has no way to require it
 from code it doesn't control.</p>
 
@@ -116,12 +116,19 @@ the immediate one. <a href="https://www.lua.org/manual/5.4/manual.html#pdf-corou
 coroutine in the process, without any of the intervening application code
 needing to know it's happening.</p>
 
-<p>With <a href="../index.html#">yieldto</a> installed, <code>P</code> above just targets <code>H</code> directly:</p>
+<p>With <a href="../index.html#">yieldto</a> installed, <code>P</code> above targets the scheduler directly, not
+<code>H</code>. <code>target</code> is whoever's <em>own</em> <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> call should continue
+running with the delivered values; here that's the scheduler's own
+<code>resume(H)</code> call, not <code>H</code> itself (the scheduler resumes <code>H</code> directly, with
+no dispatcher coroutine of its own in between, so the scheduler's own
+identity, <code>coroutine.running()</code>, is the target to reach):</p>
 
 
 <pre>
+<span class="keyword">local</span> scheduler = <span class="global">coroutine</span>.<span class="function-name">running</span>() <span class="comment">-- captured in the scheduler itself
+</span>
 P = <span class="global">coroutine</span>.<span class="function-name">create</span>(<span class="keyword">function</span>()
-  <span class="keyword">local</span> result = <span class="global">coroutine</span>.<span class="function-name">yieldto</span>(H, <span class="string">"GET /"</span>)
+  <span class="keyword">local</span> result = <span class="global">coroutine</span>.<span class="function-name">yieldto</span>(scheduler, <span class="string">"GET /"</span>)
   <span class="comment">-- ...
 </span><span class="keyword">end</span>)
 </pre>
@@ -130,7 +137,7 @@ P = <span class="global">coroutine</span>.<span class="function-name">create</sp
 <p><code>H</code>'s own <code>coroutine.resume(P)</code> call is where the relay actually needs to
 act: since <code>P</code> isn't <code>H</code>'s own target, that call itself yields (rather than
 returning normally), which in turn is exactly what makes the <em>scheduler's</em>
-<code>coroutine.resume(H)</code> call receive the delivery — precisely as if <code>H</code> had
+<code>coroutine.resume(H)</code> call receive the delivery, precisely as if <code>H</code> had
 called <code>coroutine.yield(&quot;GET /&quot;)</code> directly, with no nesting at all. <code>H</code>'s
 own code is completely unaware any of this happened.</p>
 

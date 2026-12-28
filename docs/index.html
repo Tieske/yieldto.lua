@@ -61,14 +61,14 @@
  whoever resumed <em>that</em> one. If application code nests coroutines several
  levels deep (a producer/consumer pattern, say) under something like an
  async scheduler, and the innermost coroutine needs to reach the
- scheduler, plain <code>yield</code> can't do it -- the scheduler's own <a href="index.html#resume">resume</a>
+ scheduler, plain <code>yield</code> can't do it: the scheduler's own <a href="index.html#resume">resume</a>
  call never returns, and the whole event loop stalls.</p>
 
 <p> This module adds <code>coroutine.yieldto(target, ...)</code>: behaves like
  <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.yield">coroutine.yield</a>, except it can unwind <em>multiple</em> <a href="index.html#resume">resume</a> levels to
  reach an explicit target ancestor coroutine. <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a> and
  <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a> are patched in place so the relay happens
- transparently -- application code that nests coroutines the ordinary
+ transparently: application code that nests coroutines the ordinary
  way, with no awareness of this module at all, keeps working unchanged.
  No cooperation is required from that code; patching the globals is what
  makes that possible.</p>
@@ -86,7 +86,7 @@
 <h2><a href="#Functions">Functions</a></h2>
 <table class="function_list">
 	<tr>
-	<td class="name" nowrap><a href="#close">close (co)</a></td>
+	<td class="name" nowrap><a href="#close">close ([co])</a></td>
 	<td class="summary">Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a>, only defined where it exists
  (Lua 5.4+).</td>
 	</tr>
@@ -97,6 +97,10 @@
 	<tr>
 	<td class="name" nowrap><a href="#resume">resume (co, ...)</a></td>
 	<td class="summary">Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>.</td>
+	</tr>
+	<tr>
+	<td class="name" nowrap><a href="#status">status (co)</a></td>
+	<td class="summary">Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.status">coroutine.status</a>.</td>
 	</tr>
 	<tr>
 	<td class="name" nowrap><a href="#wrap">wrap (f)</a></td>
@@ -117,18 +121,37 @@
     <dl class="function">
     <dt>
     <a name = "close"></a>
-    <strong>close (co)</strong>
+    <strong>close ([co])</strong>
     </dt>
     <dd>
     Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a>, only defined where it exists
- (Lua 5.4+).  Same <code>false, err</code> "stacked" guard as <a href="index.html#resume">resume</a> above.
+ (Lua 5.4+).  Raises a hard error, exactly like stock <a href="index.html#close">close</a> does for
+ a <code>&quot;normal&quot;</code> coroutine, if <code>co</code> is currently "stacked": matching
+ <a href="index.html#close">close</a>'s own convention of raising (not returning <code>false, err</code>) for
+ state-precondition failures. Otherwise, closes <code>co</code> and, if <code>co</code> is
+ itself relaying someone else's <a href="index.html#">yieldto</a> call for a stacked child,
+ closes that whole stack first, innermost first; see <code>close_stack</code>.</p>
+
+<p> Called with no arguments at all (not even an explicit <code>nil</code>), on Lua
+ 5.5+, closes the coroutine currently running instead: a distinct
+ stock feature with its own argument-count check, and not something
+ <a href="index.html#">yieldto</a> has anything to add. The running coroutine is, by
+ definition, never "stacked" or itself relaying for a child (both
+ only ever apply to a coroutine while it is suspended, not while it
+ is the one actually executing), so this goes straight to <code>real_close</code>
+ rather than through the checks above, which an explicit <code>nil</code> would
+ fail anyway. Passing an explicit <code>nil</code> is not the same call on 5.5:
+ it still means "close this specific (nonexistent) thread", which
+ stock itself rejects; <code>close_stack</code> below does too.
 
 
     <h3>Parameters:</h3>
     <ul>
         <li><span class="parameter">co</span>
             <span class="types"><span class="type">thread</span></span>
-         the coroutine to close
+         the coroutine to close; omit entirely (Lua
+ 5.5+) to close the one currently running
+         (<em>optional</em>)
         </li>
     </ul>
 
@@ -136,14 +159,16 @@
     <ol>
         <li>
            <span class="types"><span class="type">boolean</span></span>
-        <code>true</code> on success, <code>false</code> if <code>co</code> errored while
- closing, or if <code>co</code> is currently "stacked"</li>
+        <code>true</code> on success, <code>false</code> if <code>co</code>, or any child
+ closed ahead of it, errored while closing</li>
         <li>
            <span class="types"><span class="type">any</span></span>
-        nil on success, or the error object (or the "stacked" guard's error
- string) on failure</li>
+        nil on success, or the first error object
+ encountered, innermost first, on failure</li>
     </ol>
 
+    <h3>Raises:</h3>
+    stock's own "normal coroutine" error, if <code>co</code> is "stacked"
 
 
 
@@ -155,13 +180,13 @@
     <dd>
     Installs the patch.  Idempotent: safe to call more than once (including
  from separate <a href="https://www.lua.org/manual/5.4/manual.html#pdf-require">require</a>s of this module), only the first call has any
- effect. Does nothing on <a href="https://www.lua.org/manual/5.4/manual.html#pdf-require">require</a> by itself -- call this explicitly once,
+ effect. Does nothing on <a href="https://www.lua.org/manual/5.4/manual.html#pdf-require">require</a> by itself; call this explicitly once,
  at application startup, before any coroutine that might use <a href="index.html#">yieldto</a>
  is created.</p>
 
-<p> This is a shortcut: it assigns <a href="index.html#">yieldto</a>, <a href="index.html#resume">resume</a>, <a href="index.html#wrap">wrap</a> and (on
- Lua 5.4+) <a href="index.html#close">close</a> onto the global <a href="https://www.lua.org/manual/5.4/manual.html#6.2">coroutine</a> table, replacing the stock Lua
- versions.
+<p> This is a shortcut: it assigns <a href="index.html#">yieldto</a>, <a href="index.html#resume">resume</a>, <a href="index.html#wrap">wrap</a>, <a href="index.html#status">status</a> and
+ (on Lua 5.4+) <a href="index.html#close">close</a> onto the global <a href="https://www.lua.org/manual/5.4/manual.html#6.2">coroutine</a> table, replacing the
+ stock Lua versions.
 
 
 
@@ -187,18 +212,17 @@
  for ordinary coroutines. Additionally carries any pending <a href="index.html#">yieldto</a>
  relay through <code>co</code> to its target, and returns <code>false, err</code> (not a hard
  error, matching <a href="index.html#resume">resume</a>'s own convention) if <code>co</code> is currently
- suspended mid-relay ("stacked").</p>
+ suspended mid-relay ("stacked"), the same <code>err</code> stock <a href="index.html#resume">resume</a> itself
+ gives for a non-suspended coroutine, since <code>coroutine.status(co)</code>
+ reports it as <code>&quot;normal&quot;</code> too (see <a href="index.html#status">status</a> below).</p>
 
 <p> A coroutine that is currently relaying a <a href="index.html#">yieldto</a> call up through it
  ("stacked") cannot be resumed, wrapped-called, or closed at all, by
  anyone, other than by continuing to drive it down from the top of the
  chain that suspended it (doing anything else would corrupt the
- pending relay). <code>coroutine.status()</code> does not distinguish a stacked
- coroutine from an ordinary suspended one; the guards in <a href="index.html#resume">resume</a>,
- <a href="index.html#wrap">wrap</a> and <a href="index.html#close">close</a> are the only signal. The coroutine actually holding
- the <code>target</code> of a <a href="index.html#">yieldto</a> call is not affected by any of this: it
- remains resumable as normal by whatever legitimately resumed it in the
- first place.
+ pending relay). The coroutine actually holding the <code>target</code> of a
+ <a href="index.html#">yieldto</a> call is not affected by any of this: it remains resumable as
+ normal by whatever legitimately resumed it in the first place.
 
 
     <h3>Parameters:</h3>
@@ -221,8 +245,46 @@
  <code>false</code> if <code>co</code> errored, or if <code>co</code> is currently "stacked"</li>
         <li>
            <span class="types"><span class="type">any</span></span>
-        on success, whatever <code>co</code> itself yielded or returned; on
- failure, the error object (or the "stacked" guard's error string)</li>
+         on success, whatever <code>co</code> itself yielded or returned; on
+ failure, the error object (or stock's own "normal coroutine" error, if
+ <code>co</code> is "stacked")</li>
+    </ol>
+
+
+
+
+</dd>
+    <dt>
+    <a name = "status"></a>
+    <strong>status (co)</strong>
+    </dt>
+    <dd>
+    Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.status">coroutine.status</a>.  Behaves exactly like stock
+ <a href="index.html#status">status</a> for every coroutine except a "stacked" one, for which it
+ reports <code>&quot;normal&quot;</code> instead of <code>&quot;suspended&quot;</code>, matching how stock Lua
+ itself reports a coroutine that resumed another and is waiting on it,
+ not currently resumable by anyone. This keeps <code>&quot;suspended&quot;</code> meaning
+ exactly one thing: resumable right now. Without this, code such as
+ <code>if coroutine.status(co) == &quot;suspended&quot; then coroutine.resume(co) end</code>
+ would wrongly pass for a "stacked" coroutine that <a href="index.html#resume">resume</a> then
+ refuses.
+
+
+    <h3>Parameters:</h3>
+    <ul>
+        <li><span class="parameter">co</span>
+            <span class="types"><span class="type">thread</span></span>
+         the coroutine to query
+        </li>
+    </ul>
+
+    <h3>Returns:</h3>
+    <ol>
+
+           <span class="types"><a class="type" href="https://www.lua.org/manual/5.4/manual.html#6.4">string</a></span>
+         the coroutine's status, exactly as stock
+ <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.status">coroutine.status</a> reports it, except <code>&quot;normal&quot;</code> in place of
+ <code>&quot;suspended&quot;</code> while <code>co</code> is "stacked"
     </ol>
 
 
@@ -237,7 +299,12 @@
     Replacement for <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>.  Same relaying as <a href="index.html#resume">resume</a> (see
  <a href="index.html#resume">resume</a> above for the "stacked" guard), but raises a hard error
  instead of returning <code>false, err</code> for the same "stacked" case, matching
- stock <a href="index.html#wrap">wrap</a>'s own error-propagation convention.
+ stock <a href="index.html#wrap">wrap</a>'s own error-propagation convention. On Lua 5.4+, also
+ closes the wrapped coroutine when it errors, exactly like stock <a href="index.html#wrap">wrap</a>
+ does: the caller never gets a handle to it, so this is the only
+ chance for its own <code>&lt;close&gt;</code> variables to run. If closing itself
+ raises (or itself returns a different error), that error is what
+ propagates, replacing the original, again matching stock <a href="index.html#wrap">wrap</a>.
 
 
     <h3>Parameters:</h3>
@@ -271,16 +338,22 @@
  Behaves like
  <code>coroutine.yield(...)</code>, except <code>target</code> (a coroutine) may be any ancestor
  in the current chain of nested <a href="index.html#resume">resume</a> calls, not just the immediate
- one. Raises a hard error, exactly like plain <code>yield</code> does for its own
- misuse cases, if <code>target</code> is not in the current coroutine stack, or if
- <code>target</code> is the coroutine calling <a href="index.html#">yieldto</a> itself.
+ one, including the real main thread/chunk, if that's what ultimately
+ resumed the chain. Raises a hard error, exactly like plain <code>yield</code> does
+ for its own misuse cases, if <code>target</code> is not in the current coroutine
+ stack, or if <code>target</code> is the coroutine calling <a href="index.html#">yieldto</a> itself.
 
 
     <h3>Parameters:</h3>
     <ul>
         <li><span class="parameter">target</span>
-            <span class="types"><span class="type">thread</span></span>
-         the ancestor coroutine to deliver to.
+            <span class="types"><span class="type">thread</span> or <span class="type">nil</span></span>
+         the ancestor coroutine to deliver to:
+ ordinarily a <code>thread</code>, obtained the same way for main as for any other
+ coroutine: <code>coroutine.running()</code>. On Lua 5.1 specifically, that call
+ returns <code>nil</code> for main (5.1 has no thread object for it at all), so
+ <code>nil</code> is accepted there as the sentinel for "the main thread/chunk";
+ everywhere else, <code>nil</code> is simply an invalid target.
         </li>
         <li><span class="parameter">...</span>
          values to relay to whatever resumes <code>target</code>, exactly like a
