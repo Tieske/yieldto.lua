@@ -330,13 +330,30 @@ if real_close then
   -- state-precondition failures. Otherwise, closes `co` and, if `co` is
   -- itself relaying someone else's `yieldto` call for a stacked child,
   -- closes that whole stack first, innermost first -- see `close_stack`.
-  -- @tparam thread co the coroutine to close
+  --
+  -- Called with no arguments at all (not even an explicit `nil`), on Lua
+  -- 5.5+, closes the coroutine currently running instead -- a distinct
+  -- stock feature with its own argument-count check, and not something
+  -- `yieldto` has anything to add: the running coroutine is, by
+  -- definition, never "stacked" or itself relaying for a child (both
+  -- only ever apply to a coroutine while it is suspended, not while it
+  -- is the one actually executing), so this goes straight to `real_close`
+  -- rather than through the checks above, which an explicit `nil` would
+  -- fail anyway. Passing an explicit `nil` is not the same call on 5.5:
+  -- it still means "close this specific (nonexistent) thread", which
+  -- stock itself rejects -- `close_stack` below does too.
+  -- @tparam[opt] thread co the coroutine to close; omit entirely (Lua
+  -- 5.5+) to close the one currently running
   -- @treturn[1] boolean `true` on success, `false` if `co`, or any child
   -- closed ahead of it, errored while closing
   -- @treturn[1] any nil on success, or the first error object
   -- encountered, innermost first, on failure
   -- @raise stock's own "normal coroutine" error, if `co` is "stacked"
-  function M.close(co)
+  function M.close(...)
+    if select("#", ...) == 0 then
+      return real_close() -- 5.5+: closes the running coroutine; 5.4: raises
+    end
+    local co = ...
     if stacked[co] then
       error(ERR_CLOSE, 2)
     end

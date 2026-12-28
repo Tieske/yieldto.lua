@@ -499,4 +499,81 @@ describe("yieldto", function()
 
   end)
 
+
+
+  describe("coroutine.close() with no arguments", function()
+
+    -- Lua 5.5+ lets `close()` take no arguments at all to close the
+    -- coroutine currently running; on 5.4, the same call just raises a
+    -- "bad argument" error instead -- feature-detected here (not a
+    -- `_VERSION` check) by actually trying it, from inside a real,
+    -- unpatched coroutine, the same way `04-yieldto_spec.lua` detects
+    -- other version-dependent behaviour.
+    local function close_supports_no_args()
+      if not real_close then
+        return false
+      end
+      local co = coroutine.create(function() real_close() end)
+      local ok = real_resume(co)
+      return ok
+    end
+
+
+    it("closes the running coroutine and runs its __close handlers, on 5.5+", function()
+      if not close_supports_no_args() then
+        pending("coroutine.close() with no arguments needs Lua 5.5+")
+        return
+      end
+
+      -- `box` has to be visible from outside the coroutine: the
+      -- `coroutine.close()` call below never returns control to its own
+      -- caller (it tears the coroutine down right there), so there's no
+      -- way to hand its result back as an ordinary return value.
+      local box = { closed = false }
+      local chunk = assert(load([[
+        local box = ...
+        local _ <close> = setmetatable({}, { __close = function()
+          box.closed = true
+        end })
+        coroutine.close()
+      ]]))
+
+      local ok = coroutine.resume(coroutine.create(function()
+        return chunk(box)
+      end))
+
+      assert.is_true(ok)
+      assert.is_true(box.closed)
+    end)
+
+
+    it("raises the same way stock does when called from the main thread, on 5.5+", function()
+      if not close_supports_no_args() then
+        pending("coroutine.close() with no arguments needs Lua 5.5+")
+        return
+      end
+
+      local _, stock_err = pcall(real_close)
+      local ok, err = pcall(coroutine.close)
+      assert.is_false(ok)
+      assert.matches("main thread", err)
+      assert.matches("main thread", stock_err)
+    end)
+
+
+    it("raises the same \"bad argument\" error stock does, on 5.4", function()
+      if not coroutine.close or close_supports_no_args() then
+        pending("needs Lua 5.4 specifically (not 5.1-5.3, and not 5.5+)")
+        return
+      end
+
+      local _, stock_err = pcall(real_close)
+      local ok, err = pcall(coroutine.close)
+      assert.is_false(ok)
+      assert.matches("bad argument", err)
+      assert.matches("bad argument", stock_err)
+    end)
+
+  end)
+
 end)

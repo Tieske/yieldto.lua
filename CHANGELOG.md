@@ -32,6 +32,9 @@ The scope of what is covered by the version number excludes:
 
 ### Version X.Y.Z, unreleased
 
+- fix: `coroutine.close()` called with no arguments at all now closes the
+  running coroutine on Lua 5.5+, instead of failing because the patched
+  `close` passed an explicit `nil` to the real one
 - fix: on Lua 5.4+, a `coroutine.wrap`'d function that errors now closes its
   coroutine before raising, exactly like stock `wrap` does -- previously the
   patched `wrap` skipped this, leaking locks or files held in a `<close>`
