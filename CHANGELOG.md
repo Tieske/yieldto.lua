@@ -32,6 +32,11 @@ The scope of what is covered by the version number excludes:
 
 ### Version X.Y.Z, unreleased
 
+- fix: `coroutine.close` now cascades through a coroutine's own stacked
+  children -- the ones it is itself relaying a `yieldto` call for -- closing
+  them first, innermost first, instead of leaving them stuck forever
+  reporting `"normal"` and refusing to resume or close. See
+  `doc_topics/02-advanced.md`, section 2.1
 - BREAKING: patch `coroutine.status` too, so a "stacked" coroutine (one
   currently relaying someone else's `yieldto` call upward, and not
   resumable by anyone) reports `"normal"`, matching what stock Lua itself
