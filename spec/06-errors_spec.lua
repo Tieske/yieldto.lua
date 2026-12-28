@@ -188,4 +188,218 @@ describe("yieldto", function()
 
   end)
 
+
+
+  describe("coroutine.close() cascading to stacked children", function()
+
+    -- Builds a coroutine whose body declares a `<close>` variable (via
+    -- `load`, so that syntax -- Lua 5.4+ only -- never reaches this
+    -- file's own parser on older Lua; every caller here is already behind
+    -- a `coroutine.close` guard) recording `name` into `log` when closed,
+    -- then runs `action`. Kept in a single loaded chunk, with `action`
+    -- called from the *same* function that declares the `<close>`
+    -- variable, so it stays in scope for as long as `action` (and
+    -- whatever it resumes or yields through) is still running or
+    -- suspended -- closing only when this coroutine itself finally does.
+    local function make_closer(name, log, should_fail, action)
+      local chunk = assert(load([[
+        local name, log, should_fail, action = ...
+        local _ <close> = setmetatable({}, { __close = function()
+          log[#log + 1] = name
+          if should_fail then
+            error(name .. " failed to close")
+          end
+        end })
+        return action()
+      ]]))
+      return coroutine.create(function()
+        return chunk(name, log, should_fail, action)
+      end)
+    end
+
+
+    it("closes a chain cascading innermost-first, closing every stacked level", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local me = coroutine.running()
+      local log = {}
+      local co1, co2, co3
+
+      co3 = make_closer("co3", log, false, function() return coroutine.yieldto(me, "hi") end)
+      co2 = make_closer("co2", log, false, function() return coroutine.resume(co3) end)
+      co1 = make_closer("co1", log, false, function() return coroutine.resume(co2) end)
+
+      local ok, a = coroutine.resume(co1)
+      assert.is_true(ok)
+      assert.equal("hi", a)
+
+      assert.is_true(coroutine.close(co1))
+      assert.same({ "co3", "co2", "co1" }, log)
+      assert.equal("dead", coroutine.status(co1))
+      assert.equal("dead", coroutine.status(co2))
+      assert.equal("dead", coroutine.status(co3))
+    end)
+
+
+    it("cascades the same way when the target is another coroutine, not main", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      -- Z, not main, is the yieldto target: it is itself resumed by
+      -- main, and resumes co1 -- co1 ends up "stacked" (relaying for
+      -- co2) exactly as in the main-is-target case above, so closing co1
+      -- must cascade through co2 and co3 the same way.
+      local log = {}
+      local Z, co1, co2, co3
+
+      co3 = make_closer("co3", log, false, function() return coroutine.yieldto(Z, "hi") end)
+      co2 = make_closer("co2", log, false, function() return coroutine.resume(co3) end)
+      co1 = make_closer("co1", log, false, function() return coroutine.resume(co2) end)
+      Z = coroutine.create(function() return coroutine.resume(co1) end)
+
+      local ok, a, b = coroutine.resume(Z)
+      assert.is_true(ok)
+      assert.is_true(a)
+      assert.equal("hi", b)
+
+      assert.is_true(coroutine.close(co1))
+      assert.same({ "co3", "co2", "co1" }, log)
+      assert.equal("dead", coroutine.status(co1))
+      assert.equal("dead", coroutine.status(co2))
+      assert.equal("dead", coroutine.status(co3))
+    end)
+
+
+    it("still closes every level, reporting it, when only the innermost handler fails", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local me = coroutine.running()
+      local log = {}
+      local co1, co2, co3
+
+      co3 = make_closer("co3", log, true, function() return coroutine.yieldto(me, "hi") end)
+      co2 = make_closer("co2", log, false, function() return coroutine.resume(co3) end)
+      co1 = make_closer("co1", log, false, function() return coroutine.resume(co2) end)
+
+      coroutine.resume(co1)
+      local ok, err = coroutine.close(co1)
+      assert.is_false(ok)
+      assert.matches("co3 failed to close", err)
+      assert.same({ "co3", "co2", "co1" }, log)
+      assert.equal("dead", coroutine.status(co1))
+      assert.equal("dead", coroutine.status(co2))
+      assert.equal("dead", coroutine.status(co3))
+    end)
+
+
+    it("reports the outermost of several failing handlers' errors", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local me = coroutine.running()
+      local log = {}
+      local co1, co2, co3
+
+      co3 = make_closer("co3", log, true, function() return coroutine.yieldto(me, "hi") end)
+      co2 = make_closer("co2", log, true, function() return coroutine.resume(co3) end)
+      co1 = make_closer("co1", log, false, function() return coroutine.resume(co2) end)
+
+      coroutine.resume(co1)
+      local ok, err = coroutine.close(co1)
+      assert.is_false(ok)
+      assert.matches("co2 failed to close", err)
+      assert.same({ "co3", "co2", "co1" }, log)
+      assert.equal("dead", coroutine.status(co1))
+      assert.equal("dead", coroutine.status(co2))
+      assert.equal("dead", coroutine.status(co3))
+    end)
+
+
+    it("guards the coroutine being closed against its own child's handler", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      -- Deep in the cascade, co1 (the one `coroutine.close` was actually
+      -- called with) is temporarily marked "stacked" too -- see
+      -- `close_stack` -- so its own grandchild's `__close` handler can't
+      -- corrupt the close already in progress by resuming or closing it.
+      local main_co = coroutine.running()
+      local resume_err, close_err = stock_errors()
+      local co1, co2, co3
+      local resume_box, close_box = {}, {}
+
+      local chunk = assert(load([[
+        local co1, main_co, resume_box, close_box = ...
+        local _ <close> = setmetatable({}, { __close = function()
+          resume_box[1] = { coroutine.resume(co1) }
+          close_box[1], close_box[2] = pcall(coroutine.close, co1)
+        end })
+        return coroutine.yieldto(main_co, "hi")
+      ]]))
+
+      co3 = coroutine.create(function()
+        return chunk(co1, main_co, resume_box, close_box)
+      end)
+      co2 = coroutine.create(function() return coroutine.resume(co3) end)
+      co1 = coroutine.create(function() return coroutine.resume(co2) end)
+
+      coroutine.resume(co1)
+      assert.is_true(coroutine.close(co1))
+
+      assert.is_false(resume_box[1][1])
+      assert.equal(resume_err, resume_box[1][2])
+      assert.is_false(close_box[1])
+      assert.equal(close_err, close_box[2])
+    end)
+
+
+    it("lets a handler close its own already-closed child without error", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      -- co2's own `__close` handler closes co3 again: co3 is already
+      -- "dead" by then (innermost closes first), so this is just an
+      -- ordinary already-dead `coroutine.close` call -- a harmless
+      -- no-op, exactly like stock Lua's.
+      local me = coroutine.running()
+      local co1, co2, co3
+      local result_box = {}
+
+      local chunk = assert(load([[
+        local co3, result_box = ...
+        local _ <close> = setmetatable({}, { __close = function()
+          result_box[1] = coroutine.close(co3)
+          result_box[2] = coroutine.status(co3)
+        end })
+        return coroutine.resume(co3)
+      ]]))
+
+      co3 = coroutine.create(function() return coroutine.yieldto(me, "hi") end)
+      co2 = coroutine.create(function()
+        return chunk(co3, result_box)
+      end)
+      co1 = coroutine.create(function() return coroutine.resume(co2) end)
+
+      coroutine.resume(co1)
+      assert.is_true(coroutine.close(co1))
+      assert.is_true(result_box[1])
+      assert.equal("dead", result_box[2])
+    end)
+
+  end)
+
 end)

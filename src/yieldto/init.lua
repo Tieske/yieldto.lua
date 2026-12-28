@@ -106,6 +106,14 @@ local ABORT = {}
 -- guarded against below. Weak-keyed so entries are GC'd naturally.
 local stacked = setmetatable({}, { __mode = "k" })
 
+-- parent -> the child it is currently relaying for, while relaying
+-- (stacked[child] is true). Lets `coroutine.close` walk down the stack it
+-- is about to close, innermost first, instead of leaving the children
+-- stuck: once a stacked coroutine's own resumer is closed, nobody can
+-- ever drive the relay back down to resume or close it again. Weak on
+-- both sides so entries are GC'd naturally.
+local relaying = setmetatable({}, { __mode = "kv" })
+
 
 
 -- Shared by the patched coroutine.resume and coroutine.wrap: resumes `co`,
@@ -142,7 +150,9 @@ local function relay_resume(co, ...)
       args = pack(ABORT, "yieldto: target is not in the current coroutine stack")
     else
       stacked[co] = true
+      relaying[running_co] = co
       args = pack(real_yield(unpack(results, 2))) -- relay one level up, block
+      relaying[running_co] = nil
       stacked[co] = nil
     end
   end
@@ -260,21 +270,65 @@ end
 
 
 if real_close then
+  -- Closes `co` and, if it is relaying for a child (`relaying[co]`),
+  -- closes that child first -- recursively, so the whole stack below `co`
+  -- closes innermost first, like normal stack unwinding. Stock Lua leaves
+  -- a closed coroutine's own resumees alone, because those merely
+  -- *yielded* and stay independently resumable/closable by anyone holding
+  -- a reference. A stacked child never yielded on its own behalf: it is
+  -- paused *inside* its resumer's own `resume` call, with only that
+  -- resumer able to continue it -- once that resumer is gone, nobody can.
+  --
+  -- While a child closes, `co` itself is marked "stacked" too (even
+  -- though it isn't, from the relay's point of view): closing or
+  -- resuming it from within the child's own `__close` handler would
+  -- corrupt the close still in progress, so it must fail the same way an
+  -- actually-stacked coroutine's would.
+  local function close_stack(co)
+    local child = relaying[co]
+    local ok, err = true, nil
+    if child then
+      relaying[co] = nil
+      stacked[co] = true -- not resumable/closable while its own child closes
+      ok, err = close_stack(child)
+    end
+    -- `co` itself may already have been "stacked" before this call too
+    -- (the leaf being closed first, say): `real_close` below tears it
+    -- down directly, without ever returning through the suspended
+    -- `real_yield` in its own relay_resume frame, so that frame's usual
+    -- cleanup never runs -- clear it here instead, or `coroutine.status`
+    -- would keep reporting "normal" for an already-closed coroutine.
+    stacked[co] = nil
+    local co_ok, co_err = real_close(co)
+    if not co_ok then
+      return false, co_err
+    end
+    if not ok then
+      return false, err
+    end
+    return true
+  end
+
+
+
   --- Replacement for `coroutine.close`, only defined where it exists
   -- (Lua 5.4+). Raises a hard error, exactly like stock `close` does for
   -- a `"normal"` coroutine, if `co` is currently "stacked" -- matching
   -- `close`'s own convention of raising (not returning `false, err`) for
-  -- state-precondition failures.
+  -- state-precondition failures. Otherwise, closes `co` and, if `co` is
+  -- itself relaying someone else's `yieldto` call for a stacked child,
+  -- closes that whole stack first, innermost first -- see `close_stack`.
   -- @tparam thread co the coroutine to close
-  -- @treturn[1] boolean `true` on success, `false` if `co` errored while
-  -- closing
-  -- @treturn[1] any nil on success, or the error object on failure
+  -- @treturn[1] boolean `true` on success, `false` if `co`, or any child
+  -- closed ahead of it, errored while closing
+  -- @treturn[1] any nil on success, or the first error object
+  -- encountered, innermost first, on failure
   -- @raise stock's own "normal coroutine" error, if `co` is "stacked"
   function M.close(co)
     if stacked[co] then
       error(ERR_CLOSE, 2)
     end
-    return real_close(co)
+    return close_stack(co)
   end
 end
 

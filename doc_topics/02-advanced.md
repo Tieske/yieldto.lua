@@ -62,6 +62,28 @@ suspended coroutine, resumable as normal by whatever legitimately resumed
 it the first time — that's what lets a scheduler continue the conversation
 (see below).
 
+Closing a coroutine closes its whole stacked stack too, innermost first.
+If `co` is itself relaying a `yieldto` call for a stacked child when
+`coroutine.close(co)` is called, that child is closed first — recursively,
+so the entire chain below `co` closes in the same order it was built, deepest
+coroutine first — before `co` itself is. Stock Lua's own `close` leaves a
+closed coroutine's *resumees* alone: they merely yielded, and stay
+independently resumable or closable by anyone still holding a reference.
+A stacked coroutine is different — it never yielded on its own behalf; it's
+paused *inside* its resumer's own `resume` call, with only that resumer able
+to continue it. Once that resumer is closed, nobody ever could again, so
+leaving it behind would strand it, permanently reporting `"normal"` and
+refusing to resume *or* close — this cascade is what avoids that. If a
+`__close` handler errors, every other coroutine in the chain is still
+closed; `coroutine.close` then returns `false` and the error from whichever
+one is closest to `co` among those that failed (mirroring how stock Lua
+itself prefers the *first* of several errors raised closing one coroutine's
+own to-be-closed variables). While a child is closing, `co` — and every
+coroutine between it and that child — is temporarily treated as stacked
+too, even though it isn't from the relay's own point of view: letting a
+`__close` handler resume or close any of them from inside the cascade would
+corrupt the close already in progress.
+
 ## 2.2 Integrating a scheduler
 
 A scheduler (an async dispatcher, an event loop, anything that creates and
