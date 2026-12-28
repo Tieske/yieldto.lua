@@ -107,9 +107,9 @@ describe("yieldto", function()
 
     it("does not block the legitimate continuation of the delivery target itself", function()
       -- H is the target, and an intermediate ancestor of P and Q (H
-      -- resumes P resumes Q). It never suspends to receive the delivery
-      -- -- it gets "hello" back as the ordinary return of its own
-      -- coroutine.resume(P) call -- so it's never "stacked", and remains
+      -- resumes P resumes Q). It never suspends to receive the delivery;
+      -- it gets "hello" back as the ordinary return of its own
+      -- coroutine.resume(P) call, so it's never "stacked", and remains
       -- free to keep driving P (and, through it, Q) itself.
       local H, P, Q
 

@@ -47,7 +47,7 @@ describe("yieldto", function()
     it("delivers the payload to the main coroutine", function()
       -- `me` here IS the right sentinel on every supported Lua version:
       -- a real thread object on 5.2+, or a bare nil on 5.1 (which has no
-      -- thread object for main at all) -- coroutine_context() in init.lua
+      -- thread object for main at all). `coroutine_running` in init.lua
       -- resolves either one correctly, so this needs no version check.
       local H, P
       local me = coroutine.running()
@@ -72,7 +72,7 @@ describe("yieldto", function()
       -- Q is two levels below H (H resumes P resumes Q). Reaching H as the
       -- target requires P to genuinely relay (suspend) once, but H itself
       -- never suspends to receive the delivery: it gets "hello" back as
-      -- the ordinary return value of its OWN coroutine.resume(P) call --
+      -- the ordinary return value of its OWN coroutine.resume(P) call,
       -- confirming H is never "stacked", and can immediately continue
       -- driving P (and, through it, Q) itself, with no help needed from
       -- whatever resumed H in the first place.
@@ -109,11 +109,11 @@ describe("yieldto", function()
 
     it("re-threads the resume value back down across repeated relayed calls", function()
       -- H's own code makes exactly ONE ordinary nested resume(P) call, with
-      -- no awareness of the relay happening beneath it -- that single call
+      -- no awareness of the relay happening beneath it: that single call
       -- transparently spans however many outer resume(me, ...) round trips
       -- P needs to reach its own coroutine.yieldto calls and back. Target
       -- is main (`me`), not H: H has no loop of its own, so only the
-      -- outer driver -- whoever keeps resuming the chain from outside --
+      -- outer driver (whoever keeps resuming the chain from outside)
       -- can thread repeated replies back down to P.
       local H, P
       local me = coroutine.running()
@@ -160,7 +160,7 @@ describe("yieldto", function()
 
     it("raises eagerly for a self-target, unlike the not-a-pending-ancestor case", function()
       -- co == target legitimately matches at co's own level for any other
-      -- ancestor (that's the whole point of the mechanism) -- so a
+      -- ancestor (that's the whole point of the mechanism), so a
       -- self-target would otherwise be indistinguishable from an ordinary,
       -- un-relayed yield and silently "succeed" instead of erroring. This
       -- is the one case genuinely worth an eager, O(1) check.
@@ -252,7 +252,7 @@ describe("yieldto", function()
         assert.equal("dead", coroutine.status(c1))
         -- c2 is directly below the target: genuinely suspended, and the
         -- only one of the three still actually resumable. c3 and c4 are
-        -- "stacked" -- waiting mid-relay, not resumable by anyone -- so
+        -- "stacked" (waiting mid-relay, not resumable by anyone), so
         -- they report "normal", exactly like stock Lua would for a
         -- coroutine that resumed another and is waiting on it.
         assert.equal("suspended", coroutine.status(c2))
@@ -267,8 +267,8 @@ describe("yieldto", function()
         local ok, a = coroutine.resume(c1)
         assert.is_true(ok)
         assert.equal("payload", a)
-        -- c2 receives the delivery and returns normally -- an ordinary,
-        -- un-relayed coroutine completion -- which cascades straight
+        -- c2 receives the delivery and returns normally, an ordinary,
+        -- un-relayed coroutine completion, which cascades straight
         -- through c1 too, since nothing further suspends between c2 and
         -- main.
         assert.equal("dead", coroutine.status(c1))
@@ -314,7 +314,7 @@ describe("yieldto", function()
 
         -- Driving the relay onward by resuming c1 again threads the reply
         -- straight down to c4's own coroutine.yieldto call, which finishes
-        -- with nothing further to say -- cascading all four coroutines to
+        -- with nothing further to say, cascading all four coroutines to
         -- "dead" in this one call, since nothing along the way yields
         -- again.
         local ok2, b = coroutine.resume(c1, "reply")
@@ -389,8 +389,8 @@ describe("yieldto", function()
 
       it("treats a bare nil as invalid on 5.2+, but as the main sentinel on 5.1", function()
         -- Feature-detected, not a `_VERSION` string check: this is exactly
-        -- the same test coroutine_context() itself uses to decide what
-        -- identifies "main" -- see init.lua. On 5.1, coroutine.running()
+        -- the same test `coroutine_running` itself uses in init.lua to
+        -- decide what identifies "main". On 5.1, coroutine.running()
         -- returns a bare nil for main (no thread object exists for it at
         -- all), which is why nil is accepted there and nowhere else.
         local _, is_main_returns_boolean = coroutine.running()
