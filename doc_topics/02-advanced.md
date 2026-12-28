@@ -149,3 +149,9 @@ whichever Lua you're running on.
   `"suspended"` stock Lua's own introspection would show. This is the only
   one of the patched functions that can disagree with what the coroutine
   itself would report if asked directly, by design — see above.
+* On Lua 5.4+, a `coroutine.wrap`'d function that errors also closes its
+  coroutine before raising, exactly like stock `wrap` does — a caller never
+  gets a handle to that coroutine any other way, so this is the only chance
+  for its own `<close>` variables to run. If closing itself raises, that
+  error replaces the original, again matching stock. This holds whether or
+  not the error has anything to do with `yieldto`.

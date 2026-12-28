@@ -32,6 +32,11 @@ The scope of what is covered by the version number excludes:
 
 ### Version X.Y.Z, unreleased
 
+- fix: on Lua 5.4+, a `coroutine.wrap`'d function that errors now closes its
+  coroutine before raising, exactly like stock `wrap` does -- previously the
+  patched `wrap` skipped this, leaking locks or files held in a `<close>`
+  variable, since the caller never gets a handle to the coroutine any other
+  way to close it themselves
 - fix: `coroutine.close` now cascades through a coroutine's own stacked
   children -- the ones it is itself relaying a `yieldto` call for -- closing
   them first, innermost first, instead of leaving them stuck forever

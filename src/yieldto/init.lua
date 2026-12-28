@@ -247,7 +247,12 @@ end
 --- Replacement for `coroutine.wrap`. Same relaying as `resume` (see
 -- `resume` above for the "stacked" guard), but raises a hard error
 -- instead of returning `false, err` for the same "stacked" case, matching
--- stock `wrap`'s own error-propagation convention.
+-- stock `wrap`'s own error-propagation convention. On Lua 5.4+, also
+-- closes the wrapped coroutine when it errors, exactly like stock `wrap`
+-- does -- the caller never gets a handle to it, so this is the only
+-- chance for its own `<close>` variables to run. If closing itself
+-- raises (or itself returns a different error), that error is what
+-- propagates, replacing the original -- again matching stock `wrap`.
 -- @tparam function f the function to run in the new coroutine, exactly as
 -- with stock `coroutine.wrap`
 -- @treturn function a function that, when called, resumes the wrapped
@@ -261,7 +266,14 @@ function M.wrap(f)
     end
     local results = pack(relay_resume(co, ...))
     if not results[1] then
-      error(results[2], 2)
+      local err = results[2]
+      if real_close and real_status(co) == "dead" then
+        local ok, close_err = real_close(co)
+        if not ok then
+          err = close_err
+        end
+      end
+      error(err, 2)
     end
     return unpack(results, 2)
   end

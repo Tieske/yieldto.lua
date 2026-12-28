@@ -402,4 +402,101 @@ describe("yieldto", function()
 
   end)
 
+
+
+  describe("coroutine.wrap() closes the coroutine on error", function()
+
+    -- Builds (via `load`, so `<close>` -- Lua 5.4+ only -- never reaches
+    -- this file's own parser on older Lua; every caller here is already
+    -- behind a `coroutine.close` guard) a `coroutine.wrap`'d function
+    -- whose body declares a `<close>` variable, recording into `box`
+    -- when closed, then raises `raise` -- a string or any other error
+    -- value. If `close_fails` is true, the handler itself raises instead.
+    local function wrap_closing(box, raise, close_fails)
+      local chunk = assert(load([[
+        local box, raise, close_fails = ...
+        local _ <close> = setmetatable({}, { __close = function()
+          box.closed = true
+          if close_fails then
+            error("close failed", 0)
+          end
+        end })
+        error(raise, 0)
+      ]]))
+      return coroutine.wrap(function()
+        return chunk(box, raise, close_fails)
+      end)
+    end
+
+
+    it("runs the <close> handler on a string error, exactly like stock wrap", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local box = {}
+      local f = wrap_closing(box, "boom", false)
+
+      local ok, err = pcall(f)
+      assert.is_false(ok)
+      assert.equal("boom", err)
+      assert.is_true(box.closed)
+    end)
+
+
+    it("runs the <close> handler on a non-string error too", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local box = {}
+      local payload = { code = 42 }
+      local f = wrap_closing(box, payload, false)
+
+      local ok, err = pcall(f)
+      assert.is_false(ok)
+      assert.equal(payload, err)
+      assert.is_true(box.closed)
+    end)
+
+
+    it("lets an error raised by the <close> handler itself replace the original", function()
+      if not coroutine.close then
+        pending("coroutine.close is not available before Lua 5.4")
+        return
+      end
+
+      local box = {}
+      local f = wrap_closing(box, "boom", true)
+
+      local ok, err = pcall(f)
+      assert.is_false(ok)
+      assert.equal("close failed", err)
+      assert.is_true(box.closed)
+    end)
+
+
+    it("fails a second call the same way stock does: cannot resume a dead coroutine", function()
+      -- General `wrap` behaviour, not specific to Lua 5.4+ `close` --
+      -- runs on every supported Lua.
+      local function stock_dead_error()
+        local co = coroutine.create(function() error("boom", 0) end)
+        real_resume(co)
+        local _, err = real_resume(co)
+        return err
+      end
+
+      local dead_err = stock_dead_error()
+      local f = coroutine.wrap(function() error("boom", 0) end)
+
+      assert.is_false((pcall(f)))
+      local ok2, err2 = pcall(f)
+      assert.is_false(ok2)
+      assert.equal(dead_err, err2)
+    end)
+
+  end)
+
 end)
