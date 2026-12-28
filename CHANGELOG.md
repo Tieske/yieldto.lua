@@ -32,6 +32,12 @@ The scope of what is covered by the version number excludes:
 
 ### Version X.Y.Z, unreleased
 
+- BREAKING: fix `coroutine.yieldto(target, ...)` so `target` itself is the
+  coroutine that continues running (its pending `resume` call receives the
+  values), instead of whoever resumed `target`. Code written against the
+  initial implementation below that targeted a nested task now needs to
+  target the coroutine the scheduler itself runs in instead -- see
+  `doc_topics/02-advanced.md`, section 2.2
 - initial implementation: `coroutine.yieldto(target, ...)`, with
   `coroutine.resume`/`coroutine.wrap`/`coroutine.close` patched in place to
   relay it transparently through nested coroutines

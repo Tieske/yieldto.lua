@@ -87,23 +87,24 @@ local stacked = setmetatable({}, { __mode = "k" })
 
 
 -- Shared by the patched coroutine.resume and coroutine.wrap: resumes `co`,
--- and if it yields a yieldto marker, relays it one level further up by
--- yielding here too -- unless `co` itself *is* the intended target, in
--- which case it delivers the payload as a normal return instead (to
--- whoever just resumed `co` -- exactly like an ordinary, un-relayed yield
--- would). If there's nowhere further to relay to -- this call was itself
--- made directly from the real main thread/chunk, not from within another
--- coroutine -- the target can only ever be main itself: deliver here if it
--- matches, or cascade an ABORT back down the same chain the marker came up
--- (see coroutine.yieldto) if it doesn't.
+-- and if it yields a yieldto marker, checks whether the coroutine *running
+-- this very relay frame* is the intended target -- if so, it delivers the
+-- payload as a normal return instead (to whoever just resumed `co`, which
+-- is exactly who's running this frame -- the target itself continues,
+-- exactly as `coroutine.yieldto`'s contract promises). Otherwise it relays
+-- the request one level further up by yielding here too, unless this frame
+-- is itself running directly in the real main thread/chunk, with nowhere
+-- further to relay to -- then it cascades an ABORT back down the same
+-- chain the marker came up (see coroutine.yieldto) instead.
 --
--- The match must be `co == target`, not "is the current coroutine the
--- target" -- a nested coroutine's yield returns control to its *direct*
--- resumer as an ordinary function return, it does not suspend the
--- resumer. So the only way to make an intermediate resumer (H, say)
--- itself suspend -- which is required for H's own resumer to see the
--- delivery -- is for relaying to keep going past every level that isn't
--- literally the resumed coroutine equalling target, all the way up.
+-- The match must be "is the coroutine running this relay frame the
+-- target", not "is `co` (the coroutine just resumed) the target" -- a
+-- nested coroutine's yield returns control to its *direct* resumer as an
+-- ordinary function return, it does not suspend the resumer. `co` names
+-- who was resumed, one level below whoever is actually running right now;
+-- checking it instead of `coroutine_running()` would keep relaying straight
+-- past the real target the first time it isn't also the thing it directly
+-- resumed, delivering one level too high.
 local function relay_resume(co, ...)
   local args = pack(...)
   while true do
@@ -112,18 +113,15 @@ local function relay_resume(co, ...)
       return unpack(results) -- normal return, or an ordinary error
     end
     local target = results[3]
-    if co == target then
-      return true, unpack(results, 4) -- co IS the recipient: stop, deliver
-    end
     local running_co, is_main = coroutine_running()
-    if not is_main then
+    if running_co == target then
+      return true, unpack(results, 4) -- we are the target: stop, deliver
+    elseif is_main then
+      args = pack(ABORT, "yieldto: target is not in the current coroutine stack")
+    else
       stacked[co] = true
       args = pack(real_yield(unpack(results, 2))) -- relay one level up, block
       stacked[co] = nil
-    elseif target == running_co then
-      return true, unpack(results, 4) -- main IS the recipient: stop, deliver
-    else
-      args = pack(ABORT, "yieldto: target is not in the current coroutine stack")
     end
   end
 end

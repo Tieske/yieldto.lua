@@ -6,6 +6,10 @@
 local yieldto = require "yieldto"
 yieldto.install()
 
+-- The scheduler runs directly in main here (no dispatcher coroutine of
+-- its own), so that's the target Q needs to reach.
+local scheduler = coroutine.running()
+
 local H, P, Q
 
 H = coroutine.create(function()
@@ -25,7 +29,7 @@ P = coroutine.create(function()
 end)
 
 Q = coroutine.create(function()
-  local reply = coroutine.yieldto(H, "GET /")
+  local reply = coroutine.yieldto(scheduler, "GET /")
   print("Q received reply:", reply)
   return "done"
 end)

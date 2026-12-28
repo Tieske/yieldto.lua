@@ -68,44 +68,55 @@ describe("yieldto", function()
     end)
 
 
-    it("delivers the payload when target is a multi-level ancestor", function()
-      -- This is the actual fix for the motivating copas bug: H's own
-      -- resume(P) call must NOT just receive the payload as an ordinary
-      -- return value (that would leave H running, never yielding control
-      -- back to whoever resumed H) -- H itself must suspend, so that ITS
-      -- resumer (here: the test, standing in for copas's dispatcher) is
-      -- the one that actually receives the delivery.
+    it("lets the target continue driving its own descendants after delivery, unblocked", function()
+      -- Q is two levels below H (H resumes P resumes Q). Reaching H as the
+      -- target requires P to genuinely relay (suspend) once, but H itself
+      -- never suspends to receive the delivery: it gets "hello" back as
+      -- the ordinary return value of its OWN coroutine.resume(P) call --
+      -- confirming H is never "stacked", and can immediately continue
+      -- driving P (and, through it, Q) itself, with no help needed from
+      -- whatever resumed H in the first place.
       local H, P, Q
 
       H = coroutine.create(function()
         local ok, a = coroutine.resume(P)
         assert(ok, a)
-        return a
+        local ok2, b = coroutine.resume(P, "reply")
+        assert(ok2, b)
+        return a, b
       end)
 
       P = coroutine.create(function()
-        return coroutine.resume(Q)
+        local ok, v = coroutine.resume(Q)
+        assert(ok, v)
+        return v
       end)
 
       Q = coroutine.create(function()
-        coroutine.yieldto(H, "deep-hello")
+        local reply = coroutine.yieldto(H, "hello")
+        return reply
       end)
 
-      local ok, a = coroutine.resume(H)
+      local ok, a, b = coroutine.resume(H)
       assert.is_true(ok)
-      assert.equal("deep-hello", a)
-      assert.equal("suspended", coroutine.status(H))
-      assert.equal("suspended", coroutine.status(P))
-      assert.equal("suspended", coroutine.status(Q))
+      assert.equal("hello", a)
+      assert.equal("reply", b)
+      assert.equal("dead", coroutine.status(H))
+      assert.equal("dead", coroutine.status(P))
+      assert.equal("dead", coroutine.status(Q))
     end)
 
 
     it("re-threads the resume value back down across repeated relayed calls", function()
       -- H's own code makes exactly ONE ordinary nested resume(P) call, with
       -- no awareness of the relay happening beneath it -- that single call
-      -- transparently spans however many outer resume(H, ...) round trips
-      -- P needs to reach its own coroutine.yieldto calls and back.
+      -- transparently spans however many outer resume(me, ...) round trips
+      -- P needs to reach its own coroutine.yieldto calls and back. Target
+      -- is main (`me`), not H: H has no loop of its own, so only the
+      -- outer driver -- whoever keeps resuming the chain from outside --
+      -- can thread repeated replies back down to P.
       local H, P
+      local me = coroutine.running()
       local received = {}
 
       H = coroutine.create(function()
@@ -115,9 +126,9 @@ describe("yieldto", function()
       end)
 
       P = coroutine.create(function()
-        local a = coroutine.yieldto(H, "first")
+        local a = coroutine.yieldto(me, "first")
         table.insert(received, a)
-        local b = coroutine.yieldto(H, "second")
+        local b = coroutine.yieldto(me, "second")
         table.insert(received, b)
         return "third"
       end)
@@ -195,6 +206,103 @@ describe("yieldto", function()
       assert.is_nil(a)
       assert.equal("closed", b)
       assert.is_true(c)
+    end)
+
+
+
+    describe("relay depth, in a 4-level chain (main -> c1 -> c2 -> c3 -> c4)", function()
+
+      local function build_chain(resolve_target)
+        -- c4 always does the yieldto; `resolve_target` picks which of
+        -- c1/c2/c3 (or main) it targets, once all four coroutines exist.
+        local c1, c2, c3, c4
+
+        c1 = coroutine.create(function()
+          local ok, a = coroutine.resume(c2)
+          assert(ok, a)
+          return a
+        end)
+
+        c2 = coroutine.create(function()
+          local ok, a = coroutine.resume(c3)
+          assert(ok, a)
+          return a
+        end)
+
+        c3 = coroutine.create(function()
+          local ok, a = coroutine.resume(c4)
+          assert(ok, a)
+          return a
+        end)
+
+        c4 = coroutine.create(function()
+          coroutine.yieldto(resolve_target(c1, c2, c3), "payload")
+        end)
+
+        return c1, c2, c3, c4
+      end
+
+
+      it("makes a 3-levels-removed ancestor (c1) continue, leaving c2-c4 stacked", function()
+        local c1, c2, c3, c4 = build_chain(function(a) return a end)
+
+        local ok, a = coroutine.resume(c1)
+        assert.is_true(ok)
+        assert.equal("payload", a)
+        assert.equal("dead", coroutine.status(c1))
+        assert.equal("suspended", coroutine.status(c2))
+        assert.equal("suspended", coroutine.status(c3))
+        assert.equal("suspended", coroutine.status(c4))
+      end)
+
+
+      it("makes a 2-levels-removed ancestor (c2) continue, cascading c1 too", function()
+        local c1, c2, c3, c4 = build_chain(function(_, b) return b end)
+
+        local ok, a = coroutine.resume(c1)
+        assert.is_true(ok)
+        assert.equal("payload", a)
+        -- c2 receives the delivery and returns normally -- an ordinary,
+        -- un-relayed coroutine completion -- which cascades straight
+        -- through c1 too, since nothing further suspends between c2 and
+        -- main.
+        assert.equal("dead", coroutine.status(c1))
+        assert.equal("dead", coroutine.status(c2))
+        assert.equal("suspended", coroutine.status(c3))
+        assert.equal("suspended", coroutine.status(c4))
+      end)
+
+
+      it("makes the direct parent (c3) continue, with no relay, like a plain yield", function()
+        local c1, c2, c3, c4 = build_chain(function(_, _, c) return c end)
+
+        local ok, a = coroutine.resume(c1)
+        assert.is_true(ok)
+        assert.equal("payload", a)
+        -- c3 never has to suspend to receive it (same as an un-relayed
+        -- yield would behave), and everything above it cascades to
+        -- completion; only c4, the actual yielding coroutine, is left
+        -- suspended.
+        assert.equal("dead", coroutine.status(c1))
+        assert.equal("dead", coroutine.status(c2))
+        assert.equal("dead", coroutine.status(c3))
+        assert.equal("suspended", coroutine.status(c4))
+      end)
+
+
+      it("makes main continue when it is the target, leaving the whole chain stacked", function()
+        local me = coroutine.running()
+        local c1, c2, c3, c4 = build_chain(function() return me end)
+
+        local ok, a = coroutine.resume(c1)
+        assert.is_true(ok)
+        assert.equal("payload", a)
+        assert.equal("suspended", coroutine.status(c1))
+        assert.equal("suspended", coroutine.status(c2))
+        assert.equal("suspended", coroutine.status(c3))
+        assert.equal("suspended", coroutine.status(c4))
+      end)
+
     end)
 
 
