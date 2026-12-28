@@ -97,6 +97,36 @@
 <h3>Version X.Y.Z, unreleased</h3>
 
 <ul>
+    <li>fix: <code>coroutine.close()</code> called with no arguments at all now closes the
+    running coroutine on Lua 5.5+, instead of failing because the patched
+    <a href="../index.html#close">close</a> passed an explicit <code>nil</code> to the real one</li>
+    <li>fix: on Lua 5.4+, a <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>'d function that errors now closes its
+    coroutine before raising, exactly like stock <a href="../index.html#wrap">wrap</a> does -- previously the
+    patched <a href="../index.html#wrap">wrap</a> skipped this, leaking locks or files held in a <code>&lt;close&gt;</code>
+    variable, since the caller never gets a handle to the coroutine any other
+    way to close it themselves</li>
+    <li>fix: <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a> now cascades through a coroutine's own stacked
+    children -- the ones it is itself relaying a <a href="../index.html#">yieldto</a> call for -- closing
+    them first, innermost first, instead of leaving them stuck forever
+    reporting <code>&quot;normal&quot;</code> and refusing to resume or close. See
+    <code>doc_topics/02-advanced.md</code>, section 2.1</li>
+    <li>BREAKING: patch <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.status">coroutine.status</a> too, so a "stacked" coroutine (one
+    currently relaying someone else's <a href="../index.html#">yieldto</a> call upward, and not
+    resumable by anyone) reports <code>&quot;normal&quot;</code>, matching what stock Lua itself
+    reports for a coroutine that resumed another and is waiting on it,
+    instead of <code>&quot;suspended&quot;</code>. Also make <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a>'s "stacked" guard
+    raise a hard error instead of returning <code>false, err</code>, matching stock
+    <a href="../index.html#close">close</a>'s own convention for this kind of state-precondition failure.
+    <a href="../index.html#resume">resume</a>'s and <a href="../index.html#wrap">wrap</a>'s "stacked" guards now also use the current
+    build's own stock error message instead of a <a href="../index.html#">yieldto</a>-specific one (not
+    itself a breaking change -- see "Version scoping" above -- but worth
+    noting since code may have matched on the old text)</li>
+    <li>BREAKING: fix <code>coroutine.yieldto(target, ...)</code> so <code>target</code> itself is the
+    coroutine that continues running (its pending <a href="../index.html#resume">resume</a> call receives the
+    values), instead of whoever resumed <code>target</code>. Code written against the
+    initial implementation below that targeted a nested task now needs to
+    target the coroutine the scheduler itself runs in instead -- see
+    <code>doc_topics/02-advanced.md</code>, section 2.2</li>
     <li>initial implementation: <code>coroutine.yieldto(target, ...)</code>, with
     <a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.resume">coroutine.resume</a>/<a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.wrap">coroutine.wrap</a>/<a href="https://www.lua.org/manual/5.4/manual.html#pdf-coroutine.close">coroutine.close</a> patched in place to
     relay it transparently through nested coroutines</li>

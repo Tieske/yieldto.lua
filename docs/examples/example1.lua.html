@@ -52,13 +52,16 @@
 
     <h2>example1.lua</h2>
 <pre>
-<span class="comment">-- Minimal fake "scheduler" driving a 3-level nested coroutine chain,
-</span><span class="comment">-- demonstrating the fix this library provides: H's own nested
-</span><span class="comment">-- coroutine.resume(P) call never sees any of this happening -- it's
-</span><span class="comment">-- ordinary, unmodified application code.
+<span class="comment">-- Minimal fake "scheduler" driving a 3-level nested coroutine chain. H's
+</span><span class="comment">-- own nested coroutine.resume(P) call never sees any of this happening:
+</span><span class="comment">-- it's ordinary, unmodified application code.
 </span>
 <span class="keyword">local</span> yieldto = <span class="global">require</span> <span class="string">"yieldto"</span>
 yieldto.<span class="function-name">install</span>()
+
+<span class="comment">-- The scheduler runs directly in main here (no dispatcher coroutine of
+</span><span class="comment">-- its own), so that's the target Q needs to reach.
+</span><span class="keyword">local</span> scheduler = <span class="global">coroutine</span>.<span class="function-name">running</span>()
 
 <span class="keyword">local</span> H, P, Q
 
@@ -79,7 +82,7 @@ P = <span class="global">coroutine</span>.<span class="function-name">create</sp
 <span class="keyword">end</span>)
 
 Q = <span class="global">coroutine</span>.<span class="function-name">create</span>(<span class="keyword">function</span>()
-  <span class="keyword">local</span> reply = <span class="global">coroutine</span>.<span class="function-name">yieldto</span>(H, <span class="string">"GET /"</span>)
+  <span class="keyword">local</span> reply = <span class="global">coroutine</span>.<span class="function-name">yieldto</span>(scheduler, <span class="string">"GET /"</span>)
   <span class="global">print</span>(<span class="string">"Q received reply:"</span>, reply)
   <span class="keyword">return</span> <span class="string">"done"</span>
 <span class="keyword">end</span>)
