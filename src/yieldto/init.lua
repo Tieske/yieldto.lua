@@ -48,6 +48,7 @@ end
 local real_resume = coroutine.resume
 local real_yield = coroutine.yield
 local real_close = coroutine.close -- may be nil before Lua 5.4
+local real_status = coroutine.status
 local coroutine_running = coroutine.running
 
 -- Normalizes `coroutine_running()` to always return `thread, is_main` --
@@ -64,6 +65,27 @@ if select("#", coroutine_running()) == 1 then
     local co = running_51()
     return co, co == nil
   end
+end
+
+-- The stock messages for resuming/closing a "normal" coroutine (one that
+-- resumed another and is waiting on it) -- wording varies by build (see
+-- the `stacked` coroutines below, which must fail the same way), so these
+-- are captured from a real "normal" coroutine instead of hardcoded. `outer`
+-- is "normal" by the time `inner` tries to resume/close it: `outer`
+-- resumed `inner`, so it's neither running nor suspended.
+local ERR_RESUME, ERR_CLOSE
+do
+  local outer
+  outer = coroutine.create(function()
+    real_resume(coroutine.create(function()
+      local _
+      _, ERR_RESUME = real_resume(outer)
+      if real_close then
+        _, ERR_CLOSE = pcall(real_close, outer)
+      end
+    end))
+  end)
+  real_resume(outer)
 end
 
 local installed = false
@@ -184,28 +206,28 @@ end
 -- for ordinary coroutines. Additionally carries any pending `yieldto`
 -- relay through `co` to its target, and returns `false, err` (not a hard
 -- error, matching `resume`'s own convention) if `co` is currently
--- suspended mid-relay ("stacked").
+-- suspended mid-relay ("stacked") -- the same `err` stock `resume` itself
+-- gives for a non-suspended coroutine, since `coroutine.status(co)`
+-- reports it as `"normal"` too (see `status` below).
 --
 -- A coroutine that is currently relaying a `yieldto` call up through it
 -- ("stacked") cannot be resumed, wrapped-called, or closed at all, by
 -- anyone, other than by continuing to drive it down from the top of the
 -- chain that suspended it (doing anything else would corrupt the
--- pending relay). `coroutine.status()` does not distinguish a stacked
--- coroutine from an ordinary suspended one; the guards in `resume`,
--- `wrap` and `close` are the only signal. The coroutine actually holding
--- the `target` of a `yieldto` call is not affected by any of this: it
--- remains resumable as normal by whatever legitimately resumed it in the
--- first place.
+-- pending relay). The coroutine actually holding the `target` of a
+-- `yieldto` call is not affected by any of this: it remains resumable as
+-- normal by whatever legitimately resumed it in the first place.
 -- @tparam thread co the coroutine to resume
 -- @param ... arguments passed on to `co`, exactly as with stock
 -- `coroutine.resume`
 -- @treturn[1] boolean `true` on success,
 -- `false` if `co` errored, or if `co` is currently "stacked"
 -- @treturn[1] any on success, whatever `co` itself yielded or returned; on
--- failure, the error object (or the "stacked" guard's error string)
+-- failure, the error object (or stock's own "normal coroutine" error, if
+-- `co` is "stacked")
 function M.resume(co, ...)
   if stacked[co] then
-    return false, "cannot resume a coroutine that is part of an active yieldto relay"
+    return false, ERR_RESUME
   end
   return relay_resume(co, ...)
 end
@@ -225,7 +247,7 @@ function M.wrap(f)
   local co = coroutine.create(f)
   return function(...)
     if stacked[co] then
-      error("cannot resume a coroutine that is part of an active yieldto relay", 2)
+      error(ERR_RESUME, 2)
     end
     local results = pack(relay_resume(co, ...))
     if not results[1] then
@@ -239,18 +261,43 @@ end
 
 if real_close then
   --- Replacement for `coroutine.close`, only defined where it exists
-  -- (Lua 5.4+). Same `false, err` "stacked" guard as `resume` above.
+  -- (Lua 5.4+). Raises a hard error, exactly like stock `close` does for
+  -- a `"normal"` coroutine, if `co` is currently "stacked" -- matching
+  -- `close`'s own convention of raising (not returning `false, err`) for
+  -- state-precondition failures.
   -- @tparam thread co the coroutine to close
   -- @treturn[1] boolean `true` on success, `false` if `co` errored while
-  -- closing, or if `co` is currently "stacked"
-  -- @treturn[1] any nil on success, or the error object (or the "stacked" guard's error
-  -- string) on failure
+  -- closing
+  -- @treturn[1] any nil on success, or the error object on failure
+  -- @raise stock's own "normal coroutine" error, if `co` is "stacked"
   function M.close(co)
     if stacked[co] then
-      return false, "cannot close a coroutine that is part of an active yieldto relay"
+      error(ERR_CLOSE, 2)
     end
     return real_close(co)
   end
+end
+
+
+
+--- Replacement for `coroutine.status`. Behaves exactly like stock
+-- `status` for every coroutine except a "stacked" one, for which it
+-- reports `"normal"` instead of `"suspended"` -- matching how stock Lua
+-- itself reports a coroutine that resumed another and is waiting on it,
+-- not currently resumable by anyone. This keeps `"suspended"` meaning
+-- exactly one thing: resumable right now. Without this, code such as
+-- `if coroutine.status(co) == "suspended" then coroutine.resume(co) end`
+-- would wrongly pass for a "stacked" coroutine that `resume` then
+-- refuses.
+-- @tparam thread co the coroutine to query
+-- @treturn string the coroutine's status, exactly as stock
+-- `coroutine.status` reports it, except `"normal"` in place of
+-- `"suspended"` while `co` is "stacked"
+function M.status(co)
+  if stacked[co] then
+    return "normal"
+  end
+  return real_status(co)
 end
 
 
@@ -261,9 +308,9 @@ end
 -- at application startup, before any coroutine that might use `yieldto`
 -- is created.
 --
--- This is a shortcut: it assigns `yieldto`, `resume`, `wrap` and (on
--- Lua 5.4+) `close` onto the global `coroutine` table, replacing the stock Lua
--- versions.
+-- This is a shortcut: it assigns `yieldto`, `resume`, `wrap`, `status` and
+-- (on Lua 5.4+) `close` onto the global `coroutine` table, replacing the
+-- stock Lua versions.
 -- @usage
 -- require("yieldto").install()       -- load and patch the globals
 --
@@ -279,6 +326,7 @@ function M.install()
   coroutine.yieldto = M.yieldto
   coroutine.resume = M.resume
   coroutine.wrap = M.wrap
+  coroutine.status = M.status
   if M.close then
     coroutine.close = M.close
   end

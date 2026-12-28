@@ -36,13 +36,17 @@ coroutines that have nothing to do with `yieldto`:
   out of coroutines to relay through, not from any separate check.
 
 A coroutine currently relaying someone else's `yieldto` call upward is
-called "stacked". It is genuinely, correctly suspended (from Lua's own
-point of view) — `coroutine.status()` reports it as an ordinary
-`"suspended"` coroutine, the same as it would for any other suspended
-coroutine, or for the legitimate `target` below. There is no way to tell
-a stacked coroutine apart from any other suspended one just by inspecting
-it; the distinction only matters, and only shows up, at the point
-something tries to resume it.
+called "stacked". From Lua's own point of view it's genuinely suspended —
+it really did call `coroutine.yield` to relay the request up. But
+`coroutine.status()` is patched to report it as `"normal"` instead, the
+same status stock Lua itself gives a coroutine that resumed another and is
+waiting on it: not currently resumable by anyone. This keeps `"suspended"`
+meaning exactly one thing — resumable right now — which matters because
+the coroutine directly below the `target` (the one the relay reaches
+*first*, one level down) is genuinely, normally suspended and *is*
+resumable: it's how the `target` continues driving the relay back down.
+Only that one reports `"suspended"`; every other coroutine between it and
+the original `yieldto` call reports `"normal"`.
 
 A stacked coroutine **cannot be resumed at all — by anyone — other than by
 continuing to drive it down from the top of the chain that suspended it**
@@ -50,11 +54,13 @@ continuing to drive it down from the top of the chain that suspended it**
 transparently threads back down through every level in between). It does
 not matter who's asking or why: `coroutine.resume`, `coroutine.wrap`, and
 `coroutine.close` all refuse it unconditionally while it's stacked, even
-from code that "owns" it in some other sense. The coroutine that is the
-actual `target` of a `yieldto` call is *not* stacked once delivery happens,
-by contrast: it's left an ordinary suspended coroutine, resumable as normal
-by whatever legitimately resumed it the first time — that's what lets a
-scheduler continue the conversation (see below).
+from code that "owns" it in some other sense — the same way stock Lua
+itself refuses to resume or close a `"normal"` coroutine, and with the
+same error. The coroutine that is the actual `target` of a `yieldto` call
+is *not* stacked once delivery happens, by contrast: it's left an ordinary
+suspended coroutine, resumable as normal by whatever legitimately resumed
+it the first time — that's what lets a scheduler continue the conversation
+(see below).
 
 ## 2.2 Integrating a scheduler
 
@@ -103,14 +109,21 @@ whichever Lua you're running on.
   every relayed `resume`/`wrap` call) is small, but it is paid on every
   call to the patched globals in the whole process once installed — not
   just calls that actually use `yieldto`.
-* `coroutine.resume`'s and `coroutine.close`'s "stacked" guards return
-  `false, err`, matching each function's own convention of never raising
-  for state-precondition failures (`resume` already does this for e.g.
-  "cannot resume non-suspended coroutine"; `close` already does it for
-  "cannot close a running coroutine"). `coroutine.wrap`'s guard raises a
-  hard error instead, matching `wrap`'s own error-propagation convention.
-  Check `ok`/`pcall`, not error text, to detect this case in calling code.
-* There is no dedicated status or flag for "this coroutine is currently
-  stacked" — `coroutine.status()` doesn't distinguish it (see above), and
-  this library doesn't add an equivalent. The only signal is the guard
-  itself refusing the resume/wrap-call/close attempt.
+* `coroutine.resume`'s "stacked" guard returns `false, err`, matching
+  stock `resume`'s own convention of never raising for state-precondition
+  failures (e.g. "cannot resume non-suspended coroutine"). `coroutine.wrap`
+  and `coroutine.close`'s guards both raise a hard error instead, matching
+  *their* own convention — stock `close` raises for a state-precondition
+  failure too (e.g. "cannot close a normal coroutine"), unlike `resume`.
+  Check `ok`/`pcall`, not error text, to detect this case in calling code:
+  the message itself is whatever stock Lua would say for a `"normal"`
+  coroutine on that particular build (wording varies — LuaJIT, for
+  instance, says "cannot resume running coroutine") — captured once at
+  load time, not hardcoded, so it's never `yieldto`-specific and doesn't
+  mention the relay. That makes the cause less obvious from the message
+  alone; `coroutine.status()` (see above) is how to confirm it.
+* `coroutine.status()` *is* the dedicated signal for "this coroutine is
+  currently stacked": it reports `"normal"` for one, instead of the
+  `"suspended"` stock Lua's own introspection would show. This is the only
+  one of the patched functions that can disagree with what the coroutine
+  itself would report if asked directly, by design — see above.

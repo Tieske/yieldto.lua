@@ -250,9 +250,14 @@ describe("yieldto", function()
         assert.is_true(ok)
         assert.equal("payload", a)
         assert.equal("dead", coroutine.status(c1))
+        -- c2 is directly below the target: genuinely suspended, and the
+        -- only one of the three still actually resumable. c3 and c4 are
+        -- "stacked" -- waiting mid-relay, not resumable by anyone -- so
+        -- they report "normal", exactly like stock Lua would for a
+        -- coroutine that resumed another and is waiting on it.
         assert.equal("suspended", coroutine.status(c2))
-        assert.equal("suspended", coroutine.status(c3))
-        assert.equal("suspended", coroutine.status(c4))
+        assert.equal("normal", coroutine.status(c3))
+        assert.equal("normal", coroutine.status(c4))
       end)
 
 
@@ -268,8 +273,10 @@ describe("yieldto", function()
         -- main.
         assert.equal("dead", coroutine.status(c1))
         assert.equal("dead", coroutine.status(c2))
+        -- c3 is directly below the target: suspended, still resumable.
+        -- c4 is stacked, waiting on the relay: reports "normal".
         assert.equal("suspended", coroutine.status(c3))
-        assert.equal("suspended", coroutine.status(c4))
+        assert.equal("normal", coroutine.status(c4))
       end)
 
 
@@ -297,10 +304,26 @@ describe("yieldto", function()
         local ok, a = coroutine.resume(c1)
         assert.is_true(ok)
         assert.equal("payload", a)
+        -- c1 is directly below the target (main): suspended, still
+        -- resumable (that's what lets main keep driving the chain). c2-c4
+        -- are stacked, waiting on the relay: all report "normal".
         assert.equal("suspended", coroutine.status(c1))
-        assert.equal("suspended", coroutine.status(c2))
-        assert.equal("suspended", coroutine.status(c3))
-        assert.equal("suspended", coroutine.status(c4))
+        assert.equal("normal", coroutine.status(c2))
+        assert.equal("normal", coroutine.status(c3))
+        assert.equal("normal", coroutine.status(c4))
+
+        -- Driving the relay onward by resuming c1 again threads the reply
+        -- straight down to c4's own coroutine.yieldto call, which finishes
+        -- with nothing further to say -- cascading all four coroutines to
+        -- "dead" in this one call, since nothing along the way yields
+        -- again.
+        local ok2, b = coroutine.resume(c1, "reply")
+        assert.is_true(ok2)
+        assert.is_nil(b)
+        assert.equal("dead", coroutine.status(c1))
+        assert.equal("dead", coroutine.status(c2))
+        assert.equal("dead", coroutine.status(c3))
+        assert.equal("dead", coroutine.status(c4))
       end)
 
     end)
