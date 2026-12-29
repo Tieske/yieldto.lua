@@ -139,7 +139,7 @@ local function relay_resume(co, ...)
   local args = pack(...)
   while true do
     local results = pack(real_resume(co, unpack(args)))
-    if not (results[1] and results[2] == MARKER) then
+    if results[2] ~= MARKER or not results[1] then
       return unpack(results) -- normal return, or an ordinary error
     end
     local target = results[3]
