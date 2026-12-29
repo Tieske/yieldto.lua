@@ -165,11 +165,6 @@ M._VERSION = "0.0.1"
 M._COPYRIGHT = "Copyright (c) 2026-2026 Thijs Schreijer"
 M._DESCRIPTION = "yield past intermediate coroutines directly to a specific ancestor"
 
-if _G._TEST then
-  M._pack = pack
-  M._unpack = unpack
-end
-
 
 
 --- Yields (like `coroutine.yield`), but multiple levels, targeting an ancestor.
@@ -418,5 +413,10 @@ function M.install()
 end
 
 
+
+if _G._TEST then
+  M._pack = pack
+  M._unpack = unpack
+end
 
 return M
