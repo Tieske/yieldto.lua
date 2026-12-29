@@ -4,7 +4,15 @@ describe("yieldto", function()
 
 
   before_each(function()
+    _G._TEST = true
+    package.loaded.yieldto = nil
     yieldto = require "yieldto"
+  end)
+
+
+  after_each(function()
+    _G._TEST = nil
+    package.loaded.yieldto = nil
   end)
 
 
