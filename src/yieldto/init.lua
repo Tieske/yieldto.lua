@@ -25,10 +25,6 @@
 -- @license MIT, see `LICENSE.md`.
 -- @module yieldto
 
-local raw_unpack = table.unpack or unpack -- luacheck: ignore
-
-
-
 -- Packs varargs into a table, recording the true count in `.n` via
 -- `select("#", ...)` (unlike `#t`, this is exact even with nil holes).
 local function pack(...)
@@ -39,8 +35,13 @@ end
 
 -- Unpacks a table, preferring the `.n` count `pack()` recorded (safe with
 -- nil holes) and falling back to `#t` for a plain table without one.
-local function unpack(t, i)
-  return raw_unpack(t, i or 1, t.n or #t)
+local unpack
+do
+  local raw_unpack = table.unpack or _G.unpack
+
+  function unpack(t, i)
+    return raw_unpack(t, i or 1, t.n or #t)
+  end
 end
 
 
