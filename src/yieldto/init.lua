@@ -88,8 +88,6 @@ do
   real_resume(outer)
 end
 
-local installed = false
-
 -- Tags a yieldto(target, ...) payload so relaying is unambiguous: only
 -- coroutine.yieldto ever yields with this exact (unforgeable) table first,
 -- so an ordinary nested `coroutine.yield(x, y)` can never be mistaken for
@@ -385,33 +383,37 @@ end
 
 
 
---- Installs the patch. Idempotent: safe to call more than once (including
--- from separate `require`s of this module), only the first call has any
--- effect. Does nothing on `require` by itself; call this explicitly once,
--- at application startup, before any coroutine that might use `yieldto`
--- is created.
---
--- This is a shortcut: it assigns `yieldto`, `resume`, `wrap`, `status` and
--- (on Lua 5.4+) `close` onto the global `coroutine` table, replacing the
--- stock Lua versions.
--- @usage
--- require("yieldto").install()       -- load and patch the globals
---
--- local target = coroutine.running() -- or wherever the caller's scheduler
---                                    -- tracks its own top-level coroutine
--- coroutine.yieldto(target, "some", "payload")
-function M.install()
-  if installed then
-    return
-  end
-  installed = true
+do
+  local installed = false
 
-  coroutine.yieldto = M.yieldto
-  coroutine.resume = M.resume
-  coroutine.wrap = M.wrap
-  coroutine.status = M.status
-  if M.close then
-    coroutine.close = M.close
+  --- Installs the patch. Idempotent: safe to call more than once (including
+  -- from separate `require`s of this module), only the first call has any
+  -- effect. Does nothing on `require` by itself; call this explicitly once,
+  -- at application startup, before any coroutine that might use `yieldto`
+  -- is created.
+  --
+  -- This is a shortcut: it assigns `yieldto`, `resume`, `wrap`, `status` and
+  -- (on Lua 5.4+) `close` onto the global `coroutine` table, replacing the
+  -- stock Lua versions.
+  -- @usage
+  -- require("yieldto").install()       -- load and patch the globals
+  --
+  -- local target = coroutine.running() -- or wherever the caller's scheduler
+  --                                    -- tracks its own top-level coroutine
+  -- coroutine.yieldto(target, "some", "payload")
+  function M.install()
+    if installed then
+      return
+    end
+    installed = true
+
+    coroutine.yieldto = M.yieldto
+    coroutine.resume = M.resume
+    coroutine.wrap = M.wrap
+    coroutine.status = M.status
+    if M.close then
+      coroutine.close = M.close
+    end
   end
 end
 
