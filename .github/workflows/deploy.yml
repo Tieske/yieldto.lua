@@ -2,6 +2,12 @@ name: Deploy
 
 on: [ push, workflow_dispatch ]
 
+# The called reusable workflows below declare `permissions: read-all`. A reusable workflow can only
+# request permissions that the caller actually grants, so this repo's default (read-only) token scope
+# is not enough on its own — without this block, GitHub rejects the run at startup (startup_failure,
+# zero jobs created) before anything executes.
+permissions: read-all
+
 jobs:
 
   affected:
