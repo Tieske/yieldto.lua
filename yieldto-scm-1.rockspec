@@ -35,7 +35,7 @@ build = {
   },
 
   copy_directories = {
-    -- can be accessed by `luarocks yieldto doc` from the commandline
+    -- can be accessed by `luarocks doc yieldto` from the commandline
     "docs",
   },
 }

@@ -30,7 +30,7 @@ The scope of what is covered by the version number excludes:
 
 ## Version history
 
-### Version X.Y.Z, unreleased
+### Version 0.0.1, released 30-Dec-2026
 
 - fix: `coroutine.close()` called with no arguments at all now closes the
   running coroutine on Lua 5.5+, instead of failing because the patched
